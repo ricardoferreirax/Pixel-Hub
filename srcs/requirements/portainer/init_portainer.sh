@@ -21,4 +21,4 @@ echo "[PORTAINER] >> Starting Portainer server in foreground..."
 echo "[PORTAINER] >> Enabling internal HTTP server on port 9000..."
 echo "[PORTAINER] >> Configuring reverse proxy base URL /portainer..."
 
-exec "$PORTAINER_BIN" --data "$PORTAINER_DATA_DIR" --host "unix://$DOCKER_SOCKET" --http-enabled --base-url "/portainer"
+exec "$PORTAINER_BIN" --data "$PORTAINER_DATA_DIR" --host "unix://$DOCKER_SOCKET" --http-enabled --no-setup-token --base-url "/portainer"

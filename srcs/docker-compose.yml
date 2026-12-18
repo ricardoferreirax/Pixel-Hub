@@ -12,7 +12,7 @@ services:
     volumes:
       - postgresql_storage:/var/lib/postgresql/data
     networks:
-      - database_bridge
+      - database_net
     expose:
       - "${DB_PORT}"
     secrets:
@@ -31,9 +31,23 @@ services:
       - portainer_storage:/data
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
-      - management_bridge
+      - management_net
     expose:
       - "9000"
+
+  nginx:
+    build:
+      context: ./requirements/nginx
+      dockerfile: Dockerfile
+    image: ph-nginx
+    container_name: nginx
+    restart: on-failure
+    ports:
+      - "127.0.0.1:${NGINX_PORT}:443"
+    networks:
+      - management_net
+    env_file:
+      - .env
 
 volumes:
 
@@ -55,10 +69,10 @@ volumes:
 
 networks:
 
-  database_bridge:
+  database_net:
     driver: bridge
 
-  management_bridge:
+  management_net:
     driver: bridge
 
 secrets:
