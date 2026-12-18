@@ -1,0 +1,39 @@
+services:
+
+  postgresql:
+    build:
+      context: ./requirements/postgresql
+      dockerfile: Dockerfile
+    image: pixel-hub
+    container_name: postgresql
+    restart: on-failure
+    env_file:
+      - .env
+    volumes:
+      - postgresql_storage:/var/lib/postgresql/data
+    networks:
+      - database_bridge
+    expose:
+      - "${DB_PORT}"
+    secrets:
+      - db_pass
+
+volumes:
+
+  postgresql_storage:
+    name: postgresql
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${HOME}/data/pixel-hub/postgresql
+
+networks:
+
+  database_bridge:
+    driver: bridge
+
+secrets:
+
+  db_pass:
+    file: ../secrets/db_pass.txt
