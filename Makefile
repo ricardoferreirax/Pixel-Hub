@@ -38,7 +38,6 @@ fclean: clean
 	$(COMPOSE) down -v
 	sudo rm -rf "$(DATA_DIR)"
 
-re: fclean
-	$(MAKE) all
+re: fclean all
 
 .PHONY: all build up stop start restart clean fclean re
