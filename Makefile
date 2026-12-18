@@ -34,8 +34,9 @@ restart:
 clean:
 	$(COMPOSE) down
 
-fclean:
-	$(COMPOSE) down --rmi local --remove-orphans
+fclean: clean
+	$(COMPOSE) down -v
+	sudo rm -rf "$(DATA_DIR)"
 
 re: fclean
 	$(MAKE) all
