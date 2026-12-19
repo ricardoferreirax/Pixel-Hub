@@ -1,22 +1,38 @@
 package com.pixelhub;
 
-import com.pixelhub.server.Server; // import server class from server package
-import java.io.IOException; // network I/O exceptions
+import com.pixelhub.server.Server;
+import com.pixelhub.utils.Parser;
+import java.io.IOException;
 
 // application entry point
-public class Main 
+public class Main
 {
-    public static void main(String[] args) 
+	public static void main(String[] args)
 	{
-		System.out.println("[BACKEND] >> Welcome to Pixel Hub!");
-        try (Server server = new Server(8080)) 
+		Server server;
+		String portValue;
+		int    port;
+
+		try
 		{
-            server.start();
-        } 
-		catch (IOException e) 
+			portValue = System.getenv("BACKEND_PORT");
+			port = Parser.parsePort(portValue);
+			server = new Server(port);
+			try (server)
+			{
+				server.start();
+				server.monitorEvents();
+			}
+		}
+		catch (IllegalArgumentException e)
 		{
-            System.err.println("[ERROR] >> " + e.getMessage());
-            System.exit(1);
-        }
-    }
+			System.err.println("[PARSER ERROR] >> " + e.getMessage());
+			System.exit(1);
+		}
+		catch (IOException e)
+		{
+			System.err.println("[SERVER ERROR] >> " + e.getMessage());
+			System.exit(1);
+		}
+	}
 }

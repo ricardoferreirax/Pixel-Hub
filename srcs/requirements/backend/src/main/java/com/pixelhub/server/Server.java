@@ -1,49 +1,106 @@
 package com.pixelhub.server;
 
-import java.io.IOException; // network I/O exceptions
-import java.net.InetSocketAddress; // tcp socket address (IP + port)
+import java.io.IOException;
+import java.net.InetSocketAddress; // socket address (ip + port)
 import java.nio.channels.SelectionKey; // network event registration key
-import java.nio.channels.Selector; // network event (selector is like epoll)
-import java.nio.channels.ServerSocketChannel; // main TCP server socket channel
+import java.nio.channels.Selector; // network event monitor
+import java.nio.channels.ServerSocketChannel; // main server socket
+import java.nio.channels.SocketChannel;	// client socket
+import java.util.Iterator; // iterate over selected events
 
-// tcp server -> manages network resources
-public class Server implements AutoCloseable 
+// server responsible for socket and network event management
+public class Server implements AutoCloseable
 {
-	private final int port; // port where server listens for incoming connections
-	private ServerSocketChannel serverSocket; // socket for accepting new client connections
-	private Selector selector; // monitors registered channels for network events
+	private ServerSocketChannel serverSocket;
+	private static final int    BACKLOG = 128; // max pending connections requested
+	private final int 			port;
+	private boolean 			running;
+	private Selector 			selector;
 
-	// init server with tcp port
-	public Server(int port) 
+	public Server(int port)
 	{
 		this.port = port;
+		this.running = false;
+		this.serverSocket = null;
+		this.selector = null;
 	}
 
-	// init server socket and event selector
-	public void start() throws IOException 
+	// start socket and network event monitor
+	public void start() throws IOException
 	{
-		selector = Selector.open(); // create selector to monitor network events
-		serverSocket = ServerSocketChannel.open(); // create tcp server socket
-		serverSocket.configureBlocking(false); // prevent socket operations from blocking
-		serverSocket.bind(new InetSocketAddress(port)); // bind server socket to the port
-		serverSocket.register(selector, SelectionKey.OP_ACCEPT); // register socket to monitor incoming connections
+		InetSocketAddress address;
+
+		address = new InetSocketAddress(port); // create listening address
+		selector = Selector.open(); // create network event monitor
+		serverSocket = ServerSocketChannel.open(); // create socket
+		serverSocket.configureBlocking(false); // configure socket in non-blocking mode
+		serverSocket.bind(address, BACKLOG); // bind socket to port
+		serverSocket.register(selector, SelectionKey.OP_ACCEPT); // register server socket to monitor incoming connections
+		running = true;
 		System.out.println("[SERVER] >> Listening on port " + port);
 	}
 
-    // release network resources when the server is closed
-	@Override
-	public void close() throws IOException 
+	// monitor network events and process client operations
+	public void monitorEvents() throws IOException
 	{
-		System.out.println("[SERVER] >> Closing server resources...");
-		try 
+		Iterator<SelectionKey> it;
+		SelectionKey 		   key;
+		int 				   readyEvents;
+
+		System.out.println("[SERVER] >> Waiting for connections...");
+		while (running && !Thread.currentThread().isInterrupted())
 		{
-			if (serverSocket != null) 
-				serverSocket.close(); // close listening socket if it was created
-		} 
+			readyEvents = selector.select(); // wait for available network events
+			if (readyEvents == 0)
+				continue;
+			// retrieve iterator over selected network events
+			it = selector.selectedKeys().iterator();
+			while (it.hasNext())
+			{
+				key = it.next(); // retrieve current event and advance iterator
+				it.remove(); // remove current event from selected set
+				if (!key.isValid())
+					continue; // skip invalid or cancelled registrations
+				if (key.isAcceptable())
+					acceptClient(); // handle incoming client connections
+			}
+		}
+	}
+
+	// accept a new incoming connection
+	private void acceptClient() throws IOException
+	{
+		SocketChannel clientSocket;
+
+		clientSocket = serverSocket.accept();
+		if (clientSocket == null)
+			return; // no connection is currently available
+		try
+		{
+			clientSocket.configureBlocking(false); // configure accepted socket in non-blocking mode
+			System.out.println("[SERVER] >> New client connected: " + clientSocket.getRemoteAddress());
+		}
+		finally
+		{
+			clientSocket.close();
+		}
+	}
+
+	// release all server resources
+	@Override
+	public void close() throws IOException
+	{
+		running = false;
+		System.out.println("[SERVER] >> Closing server resources...");
+		try
+		{
+			if (serverSocket != null)
+				serverSocket.close();
+		}
 		finally
 		{
 			if (selector != null)
-				selector.close(); // close selector even if closing socket fails
+				selector.close();
 		}
 		System.out.println("[SERVER] >> Server closed successfully.");
 	}

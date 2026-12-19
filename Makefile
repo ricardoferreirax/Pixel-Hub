@@ -23,17 +23,15 @@ build:
 # create an exec to run backend through docker compose
 $(BACKEND_EXEC): Makefile
 	@echo '#!/bin/bash' > $@
-	@echo 'exec $(COMPOSE) --progress quiet run --rm --entrypoint java backend -jar /app/pixel-hub.jar' >> $@
+	@echo 'exec docker logs -f backend' >> $@
 	@chmod +x $@
 
 up: $(DIRS)
 	$(COMPOSE) up -d --build --remove-orphans
 
-stop:
-	$(COMPOSE) stop
-
-start:
-	$(COMPOSE) start
+# establish a connection using configured backend port
+connect:
+	@docker exec nginx bash -c 'exec 3<>/dev/tcp/backend/$$BACKEND_PORT'
 
 restart:
 	$(COMPOSE) restart
@@ -52,4 +50,4 @@ fclean:
 
 re: fclean all
 
-.PHONY: all build up stop start restart clean fclean re
+.PHONY: all build up connect restart clean fclean re

@@ -15,6 +15,7 @@ BUILD_DIR = build
 MAIN = com.pixelhub.Main
 
 SRCS = $(SRC_DIR)Main.java \
+		$(SRC_DIR)utils/Parser.java \
 		$(SRC_DIR)server/Server.java \
 		$(SRC_DIR)server/Client.java \
 		$(SRC_DIR)http/HttpRequest.java \
