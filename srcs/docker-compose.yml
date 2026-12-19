@@ -25,15 +25,13 @@ services:
     image: ph-portainer
     container_name: portainer
     restart: on-failure
-    env_file:
-      - .env
     volumes:
       - portainer_storage:/data
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - management_net
     expose:
-      - "9000"
+      - "${PORTAINER_PORT}"
 
   nginx:
     build:

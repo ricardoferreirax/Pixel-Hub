@@ -37,17 +37,11 @@ map \$http_upgrade \$connection_upgrade
 
 server
 {
-	# accept https connections on port 443
 	listen 443 ssl;
 	listen [::]:443 ssl;
-
 	server_name ${DOMAIN_NAME};
-
-	# configure SSL certificate and private key
 	ssl_certificate ${NGINX_SSL_CERT};
 	ssl_certificate_key ${NGINX_SSL_KEY};
-
-	# allow modern TLS protocols
 	ssl_protocols TLSv1.2 TLSv1.3;
 
 	# redirect homepage to portainer until frontend is implemented
@@ -62,7 +56,7 @@ server
 		return 301 /portainer/;
 	}
 
-	# forward requests to the Portainer container
+	# forward requests to Portainer container
 	location /portainer/
 	{
 		proxy_pass http://portainer:${PORTAINER_PORT}/;
