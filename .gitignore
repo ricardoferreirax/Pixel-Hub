@@ -1,2 +1,5 @@
 secrets/
 srcs/.env
+build/
+*.class
+*.jar
