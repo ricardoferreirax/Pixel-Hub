@@ -5,20 +5,26 @@ JAVAC = javac
 JAVA = java
 JAR = jar
 
-# enable compiler warnings and target Java 21
+# define Java compilation flags
 JFLAGS = -Xlint:all -Werror --release 21 -encoding UTF-8
 
-SRC_DIR = src/main/java/com/pixelhub
+SRC_DIR = src/main/java/com/pixelhub/
 BUILD_DIR = build
 
 # define application entry point
 MAIN = com.pixelhub.PixelHubApplication
 
-SRCS = $(SRC_DIR)/PixelHubApplication.java
+SRCS = $(SRC_DIR)PixelHubApplication.java \
+		$(SRC_DIR)server/Server.java \
+		$(SRC_DIR)server/Client.java \
+		$(SRC_DIR)http/HttpRequest.java \
+		$(SRC_DIR)http/HttpResponse.java \
+		$(SRC_DIR)http/HttpParser.java
 
+# default rule used to compile and package application
 all: $(NAME)
 
-# create build dir, compile Java source files and package compiled classes into an executable JAR
+# compile Java source files and generate executable JAR
 $(NAME): $(SRCS) Makefile
 	mkdir -p $(BUILD_DIR)
 	$(JAVAC) $(JFLAGS) -d $(BUILD_DIR) $(SRCS)
