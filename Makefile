@@ -29,9 +29,9 @@ $(BACKEND_EXEC): Makefile
 up: $(DIRS)
 	$(COMPOSE) up -d --build --remove-orphans
 
-# establish a connection using configured backend port
+# establish an interactive connection
 connect:
-	@docker exec nginx bash -c 'exec 3<>/dev/tcp/backend/$$BACKEND_PORT'
+	-@docker exec -it nginx bash -c 'nc backend $$BACKEND_PORT'
 
 restart:
 	$(COMPOSE) restart
