@@ -12,9 +12,9 @@ SRC_DIR = src/main/java/com/pixelhub/
 BUILD_DIR = build
 
 # define application entry point
-MAIN = com.pixelhub.PixelHubApplication
+MAIN = com.pixelhub.Main
 
-SRCS = $(SRC_DIR)PixelHubApplication.java \
+SRCS = $(SRC_DIR)Main.java \
 		$(SRC_DIR)server/Server.java \
 		$(SRC_DIR)server/Client.java \
 		$(SRC_DIR)http/HttpRequest.java \
