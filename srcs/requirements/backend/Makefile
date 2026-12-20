@@ -18,6 +18,7 @@ SRCS = $(SRC_DIR)Main.java \
 		$(SRC_DIR)utils/Parser.java \
 		$(SRC_DIR)server/Server.java \
 		$(SRC_DIR)server/Client.java \
+		$(SRC_DIR)server/SocketHandler.java \
 		$(SRC_DIR)http/HttpRequest.java \
 		$(SRC_DIR)http/HttpResponse.java \
 		$(SRC_DIR)http/HttpParser.java
