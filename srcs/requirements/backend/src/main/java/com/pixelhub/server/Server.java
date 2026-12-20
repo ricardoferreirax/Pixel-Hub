@@ -96,31 +96,34 @@ public class Server implements AutoCloseable
 	// monitor network events and process client operations
 	public void monitorEvents() throws IOException
 	{
-		Iterator<SelectionKey> it;
-		SelectionKey 		   key;
-		int 				   readyEvents;
+		Iterator<SelectionKey>	it;
+		SelectionKey			key;
+		int						readyEvents;
 
+		System.out.println("[SERVER] >> Waiting for connections...");
 		while (running && !Thread.currentThread().isInterrupted())
 		{
-			readyEvents = selector.select(); // wait for available network events
+			readyEvents = selector.select(); // wait until registered channels become ready
 			if (readyEvents == 0)
 				continue;
-			it = selector.selectedKeys().iterator(); // retrieve selected network events
+			it = selector.selectedKeys().iterator(); // retrieve all selected network events
 			while (it.hasNext())
 			{
 				key = it.next();
 				it.remove();
 				if (!key.isValid())
-					continue;
+					continue; // ignore invalid or cancelled registrations
 				if (key.isAcceptable())
 				{
-					acceptClient(); // handle incoming connections
-					continue; // skip to next event
+					acceptClient(); // accept incoming connections
+					continue;
 				}
 				try
 				{
 					if (key.isReadable())
-						readClient(key); // handle incoming client data
+						readClient(key); // receive incoming data from client
+					if (key.isValid() && key.isWritable())
+						writeClient(key); // send pending data to client
 				}
 				catch (IOException e)
 				{
@@ -162,27 +165,63 @@ public class Server implements AutoCloseable
 		}
 	}
 
-	// receive data from a connected client
+	// prepare outgoing data and enable write events
+	private void sendMessage(SelectionKey key, ByteBuffer message)
+	{
+		Client		client;
+		ByteBuffer	buffer;
+
+		client = (Client)key.attachment(); // retrieve client and outgoing buffer
+		buffer = client.getWriteBuffer();
+		buffer.put(message); // copy received bytes into outgoing buffer
+		buffer.flip(); // prepare outgoing buffer for socket writing
+		key.interestOps(SelectionKey.OP_WRITE); // temp suspend reading until pending data is sent
+	}
+
+	// receive incoming data from a connected client
 	private void readClient(SelectionKey key) throws IOException
 	{
-		SocketChannel socket;
-		ByteBuffer 	  buffer;
-		Client 		  client;
-		int 		  bytesRead;
-	
-		client = (Client) key.attachment(); // retrieve client associated with the current event
-		socket = client.getSocket(); // retrieve client socket and input buffer
+		Client			client;
+		SocketChannel	socket;
+		ByteBuffer		buffer;
+		int				bytesRead;
+
+		client = (Client)key.attachment(); // retrieve client associated with current event
+		socket = client.getSocket();
 		buffer = client.getReadBuffer();
-		bytesRead = socket.read(buffer); // read available bytes from client socket
-		if (bytesRead == -1)
+		bytesRead = socket.read(buffer); // read bytes from client socket
+		if (bytesRead == -1) // detect client disconnection
 		{
-			disconnectClient(key); // client closed its connection
+			disconnectClient(key);
 			return;
 		}
 		if (bytesRead == 0)
-			return; // no data available at the moment
-		buffer.flip(); // prepare buffer for reading received bytes
+			return; // no data is currently available
 		System.out.println("[SERVER] >> Received " + bytesRead + " bytes from " + client.getAddress());
-		buffer.clear();
+		buffer.flip(); // prepare buffer for reading received bytes
+		sendMessage(key, buffer); // temporarily echo received data back to client
+		buffer.clear(); // prepare input buffer for future incoming data
+	}
+
+	// send pending data to a connected client
+	private void writeClient(SelectionKey key) throws IOException
+	{
+		Client			client;
+		SocketChannel	socket;
+		ByteBuffer		buffer;
+		int				bytesWritten;
+
+		client = (Client)key.attachment(); // retrieve client associated with current event
+		socket = client.getSocket();
+		buffer = client.getWriteBuffer();
+		bytesWritten = socket.write(buffer); // send available bytes through client socket
+		if (bytesWritten == 0)
+			return; // socket cannot currently accept more data
+		System.out.println("[SERVER] >> Sent " + bytesWritten + " bytes to " + client.getAddress());
+		if (buffer.hasRemaining())
+			return; // keep monitoring write events if data is still pending
+		buffer.clear(); // reset outgoing buffer after all bytes have been sent
+		key.interestOps(SelectionKey.OP_READ); // disable write events and resume incoming data monitoring
 	}
 }
+

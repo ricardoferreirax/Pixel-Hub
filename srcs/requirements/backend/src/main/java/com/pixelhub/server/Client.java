@@ -1,23 +1,26 @@
 package com.pixelhub.server;
 
 import java.io.IOException;
-import java.nio.ByteBuffer; // byte buffer for reading data from socket
-import java.nio.channels.SocketChannel; // client socket channel
+import java.nio.ByteBuffer;
+import java.nio.channels.SocketChannel;
 
-// represents a connected client
+// represents an individual client connection
 public class Client implements AutoCloseable
 {
-	private static final int 	BUFFER_SIZE = 4096;
-	private final ByteBuffer 	readBuffer;
-	private final SocketChannel socket;
-	private final String 		address;
+	private static final int BUFFER_SIZE = 4096;
 
-	// initialize client socket, address and input buffer
+	private final SocketChannel	socket;
+	private final String		address;
+	private final ByteBuffer	readBuffer;
+	private final ByteBuffer	writeBuffer;
+
+	// initialize client socket, address and communication buffers
 	public Client(SocketChannel socket) throws IOException
 	{
 		this.socket = socket;
 		this.address = socket.getRemoteAddress().toString();
 		this.readBuffer = ByteBuffer.allocate(BUFFER_SIZE);
+		this.writeBuffer = ByteBuffer.allocate(BUFFER_SIZE);
 	}
 
 	// return client socket
@@ -26,19 +29,25 @@ public class Client implements AutoCloseable
 		return (socket);
 	}
 
-	// return client input buffer
-	public ByteBuffer getReadBuffer()
-	{
-		return (readBuffer);
-	}
-
 	// return client remote address
 	public String getAddress()
 	{
 		return (address);
 	}
 
-	// close client socket and release network resources
+	// return buffer used to receive incoming data
+	public ByteBuffer getReadBuffer()
+	{
+		return (readBuffer);
+	}
+
+	// return buffer used to store outgoing data
+	public ByteBuffer getWriteBuffer()
+	{
+		return (writeBuffer);
+	}
+
+	// release client socket resources
 	@Override
 	public void close() throws IOException
 	{
