@@ -1,38 +1,32 @@
 package com.pixelhub;
 
 import com.pixelhub.server.Server;
+import com.pixelhub.server.ShutdownHandler;
 import com.pixelhub.utils.Parser;
 import java.io.IOException;
 
-// application entry point
 public class Main
 {
-	public static void main(String[] args)
+	// validate backend config, init server and start monitoring incoming connections
+	public static void main(String[] args) throws IOException
 	{
-		Server server;
-		String portValue;
-		int    port;
+		String			portValue;
+		int				port;
+		Server			server;
+		ShutdownHandler	shutdown;
 
-		try
+		portValue = System.getenv("BACKEND_PORT");
+		port = Parser.parsePort(portValue);
+		server = new Server(port);
+		shutdown = new ShutdownHandler(server);
+		synchronized (server) // hold server monitor until resource cleanup is finished
 		{
-			portValue = System.getenv("BACKEND_PORT");
-			port = Parser.parsePort(portValue);
-			server = new Server(port);
 			try (server)
 			{
 				server.start();
+				Runtime.getRuntime().addShutdownHook(shutdown);
 				server.monitorEvents();
 			}
-		}
-		catch (IllegalArgumentException e)
-		{
-			System.err.println("[PARSER ERROR] >> " + e.getMessage());
-			System.exit(1);
-		}
-		catch (IOException e)
-		{
-			System.err.println("[SERVER ERROR] >> " + e.getMessage());
-			System.exit(1);
 		}
 	}
 }

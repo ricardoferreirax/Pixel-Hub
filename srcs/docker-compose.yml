@@ -26,7 +26,6 @@ services:
       dockerfile: Dockerfile
     image: ph-backend
     container_name: backend
-    restart: on-failure
     env_file:
       - .env
     networks:

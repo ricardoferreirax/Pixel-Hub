@@ -20,10 +20,11 @@ $(DIRS):
 build:
 	$(COMPOSE) build
 
-# create an exec to run backend through docker compose
+# start backend container and attach terminal to server process
 $(BACKEND_EXEC): Makefile
 	@echo '#!/bin/bash' > $@
-	@echo 'exec docker logs -f backend' >> $@
+	@echo 'docker start backend > /dev/null || exit 1' >> $@
+	@echo 'exec docker attach backend' >> $@
 	@chmod +x $@
 
 up: $(DIRS)

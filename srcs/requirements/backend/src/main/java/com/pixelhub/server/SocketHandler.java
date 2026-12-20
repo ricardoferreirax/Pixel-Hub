@@ -3,9 +3,8 @@ package com.pixelhub.server;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
-import java.nio.channels.SocketChannel;
 
-// handles non-blocking socket communication
+// handles non-blocking socket communication between server and clients
 public final class SocketHandler
 {
 	// prevent instantiation of utility class
@@ -13,53 +12,56 @@ public final class SocketHandler
 	{
 	}
 
-	private static void sendMessage(Client client, SelectionKey key, ByteBuffer message)
+	// prepare received bytes for sending, enable write events until all pending bytes are sent
+	private static void sendMessage(Client client, SelectionKey key, int size)
 	{
-		ByteBuffer	buffer;
+		int	i;
 
-		buffer = client.getWriteBuffer(); // get client pending buffer
-		buffer.put(message); // copy all remaining bytes into pending buffer
-		buffer.flip(); // allow socket to read only stored bytes
-		key.interestOps(SelectionKey.OP_WRITE); // suspend reading until pending data has been transmitted
+		i = 0;
+		while (i < size)
+		{
+			client.sendBuffer[i] = client.recvBuffer[i]; // copy received bytes into send buffer
+			i++;
+		}
+		client.pendingBytes = size; // store bytes waiting to be sent
+		key.interestOps(SelectionKey.OP_WRITE); // temp suspend reading and enable writing
 	}
 
-	// receive incoming data from a connected client
+	// receive available bytes from a connected client.
 	public static boolean readClient(Client client, SelectionKey key) throws IOException
 	{
-		SocketChannel	socket;
-		ByteBuffer		buffer;
-		int				bytesRead;
+		int	bytesRead;
 
-		socket = client.getSocket();
-		buffer = client.getReadBuffer();
-		bytesRead = socket.read(buffer); // read available bytes into client input buffer
-		if (bytesRead == -1)
-			return (false); // client reached end of stream
-		if (bytesRead == 0)
-			return (true); // no incoming data is currently available
-		System.out.println("[SERVER] >> Received " + bytesRead + " bytes from " + client.getAddress());
-		buffer.flip(); // switch buffer from writing to reading mode
-		sendMessage(client, key, buffer);
-		buffer.clear();
+		bytesRead = client.socket.read(ByteBuffer.wrap(client.recvBuffer)); // read available bytes into client receive buffer
+		if (bytesRead == -1) // client reached end of stream
+			return (false);
+		if (bytesRead == 0) // no incoming data is currently available
+			return (true);
+		System.out.println("[SERVER] >> Received " + bytesRead + " bytes from " + client.address);
+		sendMessage(client, key, bytesRead); // prepare received bytes for sending
 		return (true);
 	}
 
-	// send pending data to a connected client
+	// send pending bytes through a non-blocking client socket.
+	// move unsent bytes to beginning of send buffer when part of data has been successfully sent
 	public static void writeClient(Client client, SelectionKey key) throws IOException
 	{
-		SocketChannel	socket;
-		ByteBuffer		buffer;
-		int				bytesWritten;
+		int	bytesSent;
+		int	i;
 
-		socket = client.getSocket();
-		buffer = client.getWriteBuffer();
-		bytesWritten = socket.write(buffer); // send pending bytes through client socket
-		if (bytesWritten == 0) // socket cannot currently accept more data
+		bytesSent = client.socket.write(ByteBuffer.wrap(client.sendBuffer, 0, client.pendingBytes)); // send valid bytes stored in send buffer
+		if (bytesSent == 0) // socket cannot currently accept additional data
 			return;
-		System.out.println("[SERVER] >> Sent " + bytesWritten + " bytes to " + client.getAddress());
-		if (buffer.hasRemaining())
-			return; // preserve remaining bytes if part of the buffer was sent
-		buffer.clear();
-		key.interestOps(SelectionKey.OP_READ); // disable write events and resume incoming data monitoring
+		System.out.println("[SERVER] >> Sent " + bytesSent + " bytes to " + client.address);
+		client.pendingBytes -= bytesSent; // subtract successfully sent bytes
+		i = 0;
+		while (i < client.pendingBytes)
+		{
+			client.sendBuffer[i] = client.sendBuffer[i + bytesSent]; // move remaining bytes to beginning of send buffer
+			i++;
+		}
+		if (client.pendingBytes > 0) // keep monitoring write events while data is pending
+			return;
+		key.interestOps(SelectionKey.OP_READ); // resume reading after all pending bytes have been sent
 	}
 }
