@@ -4,3 +4,4 @@ build/
 *.class
 *.jar
 .vscode/
+srcs/requirements/backend/build/

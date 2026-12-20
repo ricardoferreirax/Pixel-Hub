@@ -1,18 +1,23 @@
 package com.pixelhub.http;
 
-// stores components extracted from an http request line
+import java.util.HashMap;
+
+// represents a parsed http request and stores its components
 public class HttpRequest
 {
-	public String	method;
-	public String	path;
-	public String	query;
-	public String	version;
+	public String							method;
+	public String							path;
+	public String							query;
+	public String							version;
+	public final HashMap<String, String>	headers;
 
+	// initialize empty http request and allocate header map
 	public HttpRequest()
 	{
 		this.method = null;
 		this.path = null;
 		this.query = null;
 		this.version = null;
+		this.headers = new HashMap<>();
 	}
 }
