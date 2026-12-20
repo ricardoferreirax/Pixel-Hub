@@ -69,12 +69,17 @@ public class Server implements AutoCloseable
 		}
 	}
 
+/*
+ * Retrieve client associated with current network event.
+ * Process incoming HTTP requests and outgoing responses.
+ * Disconnect clients when communication ends or an error occurs.
+ */
 	private void handleClient(SelectionKey key)
 	{
 		SocketChannel	socket;
 		Client			client;
 
-		socket = (SocketChannel)key.channel(); // get socket associated with current network event
+		socket = (SocketChannel)key.channel(); // get socket associated with current event
 		client = clients.get(socket); // search for client
 		try
 		{
@@ -88,8 +93,8 @@ public class Server implements AutoCloseable
 				disconnectClient(socket);
 				return;
 			}
-			if (key.isWritable())
-				SocketHandler.writeClient(client, key); // send pending data when socket becomes writable
+			if (key.isWritable() && !SocketHandler.writeClient(client))
+				disconnectClient(socket); // disconnect client after sending complete http response
 		}
 		catch (IOException e)
 		{

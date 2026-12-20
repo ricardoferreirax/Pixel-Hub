@@ -3,3 +3,4 @@ srcs/.env
 build/
 *.class
 *.jar
+.vscode/
