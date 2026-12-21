@@ -3,30 +3,28 @@ package com.pixelhub.http;
 import com.pixelhub.utils.Parser;
 import java.nio.charset.StandardCharsets;
 
+// provides static methods to parse http request lines and headers
 public final class HttpParser
 {
+	private static final int MAX_BODY_SIZE = 1024 * 1024; // max body size of 1 MiB
+
 	private HttpParser()
 	{
 	}
 
-	// search for \r\n\r\n marking end of http headers
-	// return pos after delimiter or -1 if headers are incomplete
-	public static int findHeaderEnd(byte[] buffer, int size)
+	// check if last four received bytes contain two consecutive crlf sequences
+	// return true when complete http header section is available
+	public static boolean headersComplete(byte[] buffer, int size)
 	{
-		int	i;
-
-		i = 0;
-		while (i <= size - 4)
-		{
-			if (buffer[i] == '\r' && buffer[i + 1] == '\n' && buffer[i + 2] == '\r' && buffer[i + 3] == '\n')
-				return (i + 4); // return beginning of http body
-			i++;
-		}
-		return (-1);
+		if (size < 4)
+			return (false); // four bytes are required
+		if (buffer[size - 4] == '\r' && buffer[size - 3] == '\n' && buffer[size - 2] == '\r' && buffer[size - 1] == '\n')
+			return (true); // end of http headers
+		return (false);
 	}
 
-	// locate first \r\n sequence and return pos of first byte of \r excluding both delimiter 
-	// bytes from request line
+	// locate first crlf sequence and return pos of carriage return
+	// exclude both delimiter bytes from request line
 	private static int findLineEnd(byte[] buffer, int size)
 	{
 		int	i;
@@ -35,10 +33,10 @@ public final class HttpParser
 		while (i < size - 1)
 		{
 			if (buffer[i] == '\r' && buffer[i + 1] == '\n')
-				return (i);
+				return (i); // return beginning of crlf sequence
 			i++;
 		}
-		return (-1);
+		return (-1); // line delimiter not found
 	}
 
 	// validate http tokens used by request methods and header names
@@ -52,8 +50,9 @@ public final class HttpParser
 
 		i = 0;
 		special = "!#$%&'*+-.^_`|~";
+
 		if (token.length() == 0)
-			return (false);
+			return (false); // reject empty tokens
 		while (i < token.length())
 		{
 			c = token.charAt(i);
@@ -66,14 +65,14 @@ public final class HttpParser
 			while (j < special.length() && special.charAt(j) != c)
 				j++; // search for allowed special char
 			if (j == special.length())
-				return (false); // char not found
+				return (false); // invalid token char
 			i++;
 		}
 		return (true);
 	}
 
 	// validate request target and reject invalid uri chars
-	// verify percent encoded chars contain two hexadecimal digits
+	// verify that percent encoded chars contain two hexadecimal digits
 	private static boolean isValidPath(String target)
 	{
 		int		i;
@@ -93,7 +92,7 @@ public final class HttpParser
 				i++; // accept alphanumeric chars
 				continue;
 			}
-			if (c == '%') // validate percent encoded sequence
+			if (c == '%') // validate percent encoded sequences
 			{
 				if (i + 2 >= target.length())
 					return (false); // incomplete percent encoded sequence
@@ -112,7 +111,7 @@ public final class HttpParser
 			while (j < special.length() && special.charAt(j) != c)
 				j++; // search for allowed uri char
 			if (j == special.length())
-				return (false); // char not found
+				return (false); // invalid uri char
 			i++;
 		}
 		return (true);
@@ -123,7 +122,7 @@ public final class HttpParser
 	private static boolean isValidVersion(String version)
 	{
 		if (version.length() != 8)
-			return (false); // HTTP/X.X requires 8 chars
+			return (false); // HTTP/X.X requires eight chars
 		if (version.charAt(0) != 'H' || version.charAt(1) != 'T' || version.charAt(2) != 'T' || version.charAt(3) != 'P'
 			|| version.charAt(4) != '/')
 			return (false); // invalid protocol name
@@ -133,11 +132,11 @@ public final class HttpParser
 			return (false); // invalid version separator
 		if (version.charAt(7) < '0' || version.charAt(7) > '9')
 			return (false); // invalid minor version
-		return (true);
+		return (true); // valid http version
 	}
 
 	// validate hostname and optional port from http host header
-	// reject invalid chars, empty labels and invalid port nbs
+	// reject invalid chars, empty labels and invalid port nbrs
 	private static boolean isValidHost(String host)
 	{
 		int		i;
@@ -194,7 +193,7 @@ public final class HttpParser
 
 		lineEnd = findLineEnd(buffer, size); // locate end of request line
 		if (lineEnd <= 0)
-			return (null); // reject empty or malformed request lines
+			return (null); // empty or incomplete request line
 		request = new HttpRequest();
 		i = 0;
 		while (i < lineEnd && buffer[i] != ' ')
@@ -210,11 +209,11 @@ public final class HttpParser
 			i++; // locate second space separating target and version
 		if (i == start || i == lineEnd)
 			return (null); // missing target or version
-		target = new String(buffer, start, i - start, StandardCharsets.US_ASCII); // extract request target
+		target = new String(buffer, start, i - start, StandardCharsets.US_ASCII);
 		if (!isValidPath(target))
 			return (null); // invalid request target
 		i++; // skip second space
-		request.version = new String(buffer, i, lineEnd - i, StandardCharsets.US_ASCII); // extract http version
+		request.version = new String(buffer, i, lineEnd - i, StandardCharsets.US_ASCII);
 		if (!isValidVersion(request.version))
 			return (null); // invalid http version
 		i = 0;
@@ -259,7 +258,7 @@ public final class HttpParser
 			end--; // remove trailing spaces and tabs
 		value = line.substring(i, end); // extract header value
 		if (request.headers.containsKey(name))
-			return (false); // reject duplicate headers in current implementation
+			return (false); // reject duplicate headers
 		if (name.equals("host") && !isValidHost(value))
 			return (false); // validate hostname and optional port
 		request.headers.put(name, value); // insert validated header into map
@@ -278,7 +277,7 @@ public final class HttpParser
 		i = findLineEnd(buffer, headerEnd); // locate end of request line
 		if (i <= 0)
 			return (false);
-		i += 2; // skip request line \r\n and advance to first header line
+		i += 2; // skip request line crlf and advance to first header line
 		while (i < headerEnd)
 		{
 			start = i; // store beginning of current header
@@ -290,21 +289,62 @@ public final class HttpParser
 				i++;
 			}
 			if (i + 1 >= headerEnd || buffer[i + 1] != '\n')
-				return (false); // reject invalid CRLF sequence
+				return (false); // reject invalid crlf sequence
 			if (i == start) // empty line marks end of headers
 			{
 				if (i + 2 != headerEnd)
-					return (false);
-				if (!request.version.equals("HTTP/1.0") && !request.headers.containsKey("host"))
+					return (false); // unexpected data inside header section
+				if (!request.version.equals("HTTP/1.0")
+					&& !request.headers.containsKey("host"))
 					return (false); // host is required for HTTP/1.1
 				return (true);
 			}
-			line = new String(buffer, start, i - start,
-				StandardCharsets.ISO_8859_1); // preserve original header bytes
+			line = new String(buffer, start, i - start, StandardCharsets.ISO_8859_1); // preserve original header bytes
 			if (!parseHeader(request, line))
 				return (false); // reject malformed header
-			i += 2; // skip CRLF and advance to next header
+			i += 2; // skip crlf and advance to next header
 		}
 		return (false);
+	}
+
+	// validate content length and determine expected http body size
+	// reject invalid values, unsupported transfer encodings and oversized bodies
+	public static int parseContentLength(HttpRequest request)
+	{
+		String	value;
+		int		i;
+
+		value = request.headers.get("content-length"); // retrieve content length
+		if (request.headers.containsKey("transfer-encoding"))
+		{
+			if (value != null)
+				return (400); // conflicting message length information
+			return (501); // transfer encoding not implemented yet
+		}
+		if (request.headers.containsKey("expect"))
+			return (417); // expectation handling not implemented yet
+		if (value == null)
+			return (0); // request without body
+		if (value.length() == 0)
+			return (400); // empty content length
+		i = 0;
+		while (i < value.length())
+		{
+			if (value.charAt(i) < '0' || value.charAt(i) > '9')
+				return (400); // reject non numeric chars
+
+			i++;
+		}
+		try
+		{
+			request.contentLength = Parser.parsePositiveInt(value);
+		}
+		catch (IllegalArgumentException e)
+		{
+			return (413); // numeric value exceeds integer capacity
+		}
+		if (request.contentLength > MAX_BODY_SIZE)
+			return (413); // body exceeds configured maximum size
+		return (0); // valid content length
 	}
 }

@@ -10,6 +10,8 @@ public class HttpRequest
 	public String							query;
 	public String							version;
 	public final HashMap<String, String>	headers;
+	public int								contentLength;
+	public byte[]							body;
 
 	// initialize empty http request and allocate header map
 	public HttpRequest()
@@ -19,5 +21,7 @@ public class HttpRequest
 		this.query = null;
 		this.version = null;
 		this.headers = new HashMap<>();
+		this.contentLength = 0;
+		this.body = null;
 	}
 }

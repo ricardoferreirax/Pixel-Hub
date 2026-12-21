@@ -1,9 +1,9 @@
 package com.pixelhub.server;
 
+import com.pixelhub.http.HttpRequest;
 import java.io.IOException;
 import java.nio.channels.SocketChannel;
 
-// represents single client and stores its connection
 public class Client implements AutoCloseable
 {
 	private static final int BUFFER_SIZE = 4096;
@@ -13,23 +13,28 @@ public class Client implements AutoCloseable
 	final byte[]			 recvBuffer;
 	final byte[]			 sendBuffer;
 	final byte[]			 requestBuffer;
+	HttpRequest				 request;
 	int						 pendingBytes;
 	int						 requestSize;
+	int						 bodySize;
 
-	// init a new connected client, store socket and address and allocate independent
-	// buffers for receiving, sending and accumulating http data
+	// initialize client connection and allocate communication buffers
+	// initialize counters used to track incoming and outgoing data
 	public Client(SocketChannel socket) throws IOException
 	{
 		this.socket = socket;
 		this.address = socket.getRemoteAddress().toString();
-		this.recvBuffer = new byte[BUFFER_SIZE]; // allocate buffer for incoming data
-		this.sendBuffer = new byte[BUFFER_SIZE]; // allocate buffer for outgoing data
-		this.requestBuffer = new byte[REQUEST_SIZE]; // allocate buffer to accumulate fragmented http requests
-		this.pendingBytes = 0;
-		this.requestSize = 0;
+		this.recvBuffer = new byte[BUFFER_SIZE];
+		this.sendBuffer = new byte[BUFFER_SIZE];
+		this.requestBuffer = new byte[REQUEST_SIZE];
+		this.request = null; // no http request has been parsed yet
+		this.pendingBytes = 0; // bytes waiting to be sent
+		this.requestSize = 0; // accumulated header bytes
+		this.bodySize = 0; // accumulated body bytes
 	}
 
 	// close client socket and release network resources
+	// handle individual socket errors without interrupting server cleanup
 	@Override
 	public void close()
 	{
