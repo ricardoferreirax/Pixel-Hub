@@ -22,7 +22,8 @@ SRCS = $(SRC_DIR)Main.java \
 		$(SRC_DIR)server/ShutdownHandler.java \
 		$(SRC_DIR)http/HttpRequest.java \
 		$(SRC_DIR)http/HttpResponse.java \
-		$(SRC_DIR)http/HttpParser.java
+		$(SRC_DIR)http/HttpParser.java \
+		$(SRC_DIR)http/HttpRouter.java
 
 # default rule used to compile and package application
 all: $(NAME)

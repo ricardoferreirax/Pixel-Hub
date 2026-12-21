@@ -69,11 +69,8 @@ public class Server implements AutoCloseable
 		}
 	}
 
-/*
- * Retrieve client associated with current network event.
- * Process incoming HTTP requests and outgoing responses.
- * Disconnect clients when communication ends or an error occurs.
- */
+	// get client associated with current event and process incoming HTTP requests and 
+	// outgoing responses.
 	private void handleClient(SelectionKey key)
 	{
 		SocketChannel	socket;
