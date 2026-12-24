@@ -6,7 +6,9 @@ import java.nio.charset.StandardCharsets;
 // provides static methods to parse http request lines and headers
 public final class HttpParser
 {
-	private static final int MAX_BODY_SIZE = 1024 * 1024; // max body size of 1 MiB
+	private static final int	MAX_BODY_SIZE = 1024 * 1024; // max body size of 1 MiB
+	private static final int	MAX_TARGET_SIZE = 8192; // max request target size of 8 KiB
+	private static final int	MAX_HEADERS = 100; // max number of header fields
 
 	private HttpParser()
 	{
@@ -18,7 +20,8 @@ public final class HttpParser
 	{
 		if (size < 4)
 			return (false); // four bytes are required
-		if (buffer[size - 4] == '\r' && buffer[size - 3] == '\n' && buffer[size - 2] == '\r' && buffer[size - 1] == '\n')
+		if (buffer[size - 4] == '\r' && buffer[size - 3] == '\n'
+			&& buffer[size - 2] == '\r' && buffer[size - 1] == '\n')
 			return (true); // end of http headers
 		return (false);
 	}
@@ -27,7 +30,7 @@ public final class HttpParser
 	// exclude both delimiter bytes from request line
 	private static int findLineEnd(byte[] buffer, int size)
 	{
-		int	i;
+		int i;
 
 		i = 0;
 		while (i < size - 1)
@@ -37,6 +40,24 @@ public final class HttpParser
 			i++;
 		}
 		return (-1); // line delimiter not found
+	}
+
+	// validate raw request line bytes before converting them into strings
+	// reject control chars, non ascii bytes and invalid separators
+	private static boolean isValidRequestLine(byte[] buffer, int size)
+	{
+		int	i;
+		int	c;
+
+		i = 0;
+		while (i < size)
+		{
+			c = buffer[i] & 0xFF; // interpret received byte as unsigned
+			if (c < 32 || c > 126)
+				return (false); // only printable ascii chars are allowed
+			i++;
+		}
+		return (true);
 	}
 
 	// validate http tokens used by request methods and header names
@@ -181,6 +202,35 @@ public final class HttpParser
 		return (true);
 	}
 
+	// inspect request line and detect request targets exceeding configured size
+	// return corresponding http status before parsing request components
+	public static int validateRequestLine(byte[] buffer, int size)
+	{
+		int	lineEnd;
+		int	start;
+		int	i;
+
+		lineEnd = findLineEnd(buffer, size);
+		if (lineEnd <= 0)
+			return (400); // empty or incomplete request line
+		if (!isValidRequestLine(buffer, lineEnd))
+			return (400); // reject invalid raw request line bytes
+		i = 0;
+		while (i < lineEnd && buffer[i] != ' ')
+			i++; // locate first space separating method and target
+		if (i == 0 || i == lineEnd)
+			return (400); // missing method or separator
+		i++;
+		start = i; // store beginning of request target
+		while (i < lineEnd && buffer[i] != ' ')
+			i++; // locate end of request target
+		if (i == start || i == lineEnd)
+			return (400); // missing target or version
+		if (i - start > MAX_TARGET_SIZE)
+			return (414); // request target exceeds configured maximum size
+		return (0);
+	}
+
 	// extract and validate http method, request target and protocol version
 	// separate optional query params from requested resource path
 	public static HttpRequest parseRequestLine(byte[] buffer, int size)
@@ -244,10 +294,12 @@ public final class HttpParser
 		if (!isValidToken(name))
 			return (false); // reject invalid header names
 		chars = name.toCharArray(); // convert string into mutable array
-		for (i = 0; i < chars.length; i++)
+		i = 0;
+		while (i < chars.length)
 		{
 			if (chars[i] >= 'A' && chars[i] <= 'Z')
 				chars[i] = (char)(chars[i] + 'a' - 'A'); // convert to lowercase
+			i++;
 		}
 		name = new String(chars); // rebuild normalized header name
 		i = name.length() + 1; // skip colon
@@ -267,16 +319,19 @@ public final class HttpParser
 
 	// iterate through all http header lines following request line
 	// validate field contents and ensure required host header exists
-	public static boolean parseHeaders(HttpRequest request, byte[] buffer, int headerEnd)
+	// return corresponding http status when header validation fails
+	public static int parseHeaders(HttpRequest request, byte[] buffer, int headerEnd)
 	{
 		int		i;
 		int		start;
 		int		c;
+		int		count;
 		String	line;
 
+		count = 0; // number of successfully parsed header fields
 		i = findLineEnd(buffer, headerEnd); // locate end of request line
 		if (i <= 0)
-			return (false);
+			return (400);
 		i += 2; // skip request line crlf and advance to first header line
 		while (i < headerEnd)
 		{
@@ -285,26 +340,28 @@ public final class HttpParser
 			{
 				c = buffer[i] & 0xFF; // interpret received byte as unsigned
 				if ((c < 32 && c != '\t') || c == 127)
-					return (false); // reject invalid control chars
+					return (400); // reject invalid control chars
 				i++;
 			}
 			if (i + 1 >= headerEnd || buffer[i + 1] != '\n')
-				return (false); // reject invalid crlf sequence
+				return (400); // reject invalid crlf sequence
 			if (i == start) // empty line marks end of headers
 			{
 				if (i + 2 != headerEnd)
-					return (false); // unexpected data inside header section
-				if (!request.version.equals("HTTP/1.0")
-					&& !request.headers.containsKey("host"))
-					return (false); // host is required for HTTP/1.1
-				return (true);
+					return (400); // unexpected data inside header section
+				if (!request.version.equals("HTTP/1.0") && !request.headers.containsKey("host"))
+					return (400); // host is required for HTTP/1.1
+				return (0);
 			}
+			if (count >= MAX_HEADERS)
+				return (431); // reject requests containing too many header fields
 			line = new String(buffer, start, i - start, StandardCharsets.ISO_8859_1); // preserve original header bytes
 			if (!parseHeader(request, line))
-				return (false); // reject malformed header
+				return (400); // reject malformed header
+			count++; // update number of parsed header fields
 			i += 2; // skip crlf and advance to next header
 		}
-		return (false);
+		return (400);
 	}
 
 	// validate content length and determine expected http body size
@@ -312,6 +369,8 @@ public final class HttpParser
 	public static int parseContentLength(HttpRequest request)
 	{
 		String	value;
+		int		length;
+		int		digit;
 		int		i;
 
 		value = request.headers.get("content-length"); // retrieve content length
@@ -332,19 +391,19 @@ public final class HttpParser
 		{
 			if (value.charAt(i) < '0' || value.charAt(i) > '9')
 				return (400); // reject non numeric chars
-
 			i++;
 		}
-		try
+		i = 0;
+		length = 0;
+		while (i < value.length())
 		{
-			request.contentLength = Parser.parsePositiveInt(value);
+			digit = value.charAt(i) - '0'; // convert numeric char into integer
+			if (length > (MAX_BODY_SIZE - digit) / 10)
+				return (413); // body exceeds configured maximum size
+			length = length * 10 + digit; // append digit without risking integer overflow
+			i++;
 		}
-		catch (IllegalArgumentException e)
-		{
-			return (413); // numeric value exceeds integer capacity
-		}
-		if (request.contentLength > MAX_BODY_SIZE)
-			return (413); // body exceeds configured maximum size
+		request.contentLength = length; // store validated body size
 		return (0); // valid content length
 	}
 }

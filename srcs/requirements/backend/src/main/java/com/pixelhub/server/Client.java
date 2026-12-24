@@ -23,6 +23,7 @@ public class Client implements AutoCloseable
 	int							requestSize;
 	int							bodySize;
 	int							pendingBytes;
+	int							sendOffset;
 
 	// init a connected client, allocate buffers and initialize
 	// timestamps used to monitor connection activity
@@ -41,6 +42,7 @@ public class Client implements AutoCloseable
 		this.requestSize = 0; // accumulated header bytes
 		this.bodySize = 0; // received http body bytes
 		this.pendingBytes = 0; // bytes waiting to be sent
+		this.sendOffset = 0; // pos of first unsent byte inside response buffer
 	}
 
 	// update timestamp when bytes are successfully received or sent through client socket

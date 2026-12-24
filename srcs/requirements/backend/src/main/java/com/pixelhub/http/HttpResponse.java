@@ -28,11 +28,13 @@ public final class HttpResponse
 		responses.put(413, "Content Too Large");
 		responses.put(414, "URI Too Long");
 		responses.put(417, "Expectation Failed");
+		responses.put(429, "Too Many Requests");
 		responses.put(431, "Request Header Fields Too Large");
 
 		// server error responses
 		responses.put(500, "Internal Server Error");
 		responses.put(501, "Not Implemented");
+		responses.put(503, "Service Unavailable");
 		responses.put(505, "HTTP Version Not Supported");
 	}
 
@@ -98,6 +100,8 @@ public final class HttpResponse
 	{
 		byte[]	data;
 
+		if (body == null)
+			return (errorResponse(500)); // reject missing json content
 		data = body.getBytes(StandardCharsets.UTF_8); // encode json into bytes
 		return (buildResponse(status, "application/json", data)); // build complete response containing json
 	}
@@ -131,6 +135,8 @@ public final class HttpResponse
 		String	fields;
 		byte[]	body;
 
+		if (allowed == null || allowed.length() == 0)
+			return (errorResponse(500)); // reject missing allowed methods
 		if (allowed.contains("\r") || allowed.contains("\n"))
 			return (errorResponse(500)); // reject allow header containing \r or \n that could terminate current header
 		fields = "Content-Type: application/json\r\n"; // inform that response body will contain json

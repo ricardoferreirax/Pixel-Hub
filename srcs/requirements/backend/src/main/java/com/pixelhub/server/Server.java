@@ -15,7 +15,8 @@ import java.util.concurrent.TimeUnit;
 public class Server implements AutoCloseable
 {
 	private static final int	BACKLOG = 128;
-	private static final long	SELECT_TIMEOUT = 1000;
+	private static final int	MAX_CLIENTS = 1024;
+	private static final long	TIMEOUT_CHECK_INTERVAL = TimeUnit.SECONDS.toNanos(1);
 	private static final long	IDLE_TIMEOUT = TimeUnit.SECONDS.toNanos(30);
 	private static final long	REQUEST_TIMEOUT = TimeUnit.SECONDS.toNanos(15);
 	private static final long	RESPONSE_TIMEOUT = TimeUnit.SECONDS.toNanos(15);
@@ -23,6 +24,7 @@ public class Server implements AutoCloseable
 	private ServerSocketChannel	serverSocket;
 	private Selector			selector;
 	private volatile boolean	running;
+	private long				lastTimeoutCheck;
 	private final HashMap<SocketChannel, Client> clients;
 
 	public Server(int port)
@@ -31,6 +33,7 @@ public class Server implements AutoCloseable
 		this.running = false;
 		this.serverSocket = null;
 		this.selector = null;
+		this.lastTimeoutCheck = 0;
 		this.clients = new HashMap<>();
 	}
 
@@ -46,20 +49,46 @@ public class Server implements AutoCloseable
 		serverSocket.configureBlocking(false);
 		serverSocket.bind(address, BACKLOG);
 		serverSocket.register(selector, SelectionKey.OP_ACCEPT); // monitor incoming connections
+		lastTimeoutCheck = System.nanoTime(); // initialize periodic timeout inspection
 		running = true;
 		System.out.println("[SERVER] >> Listening on port " + port);
 	}
 
-	// wait for network activity, process available events and check connected clients 
+	// determine how long selector can wait before next timeout inspection
+	// convert remaining nanoseconds into milliseconds without returning zero
+	private long getSelectTimeout()
+	{
+		long	elapsed;
+		long	remaining;
+		long	timeout;
+
+		elapsed = System.nanoTime() - lastTimeoutCheck; // calculate elapsed time since last timeout inspection
+		remaining = TIMEOUT_CHECK_INTERVAL - elapsed; // calculate time remaining until next inspection
+		if (remaining <= 0)
+			return (1); // selector.select(0) would wait indefinitely
+		timeout = remaining / 1000000; // convert nanoseconds into milliseconds
+		if (timeout == 0)
+			return (1); // preserve a positive selector timeout
+		return (timeout);
+	}
+
+	// wait for network activity, process available events and check connected clients
 	// for expired timeouts
 	public void monitorEvents() throws IOException
 	{
 		Iterator<SelectionKey>	it;
 		SelectionKey			key;
+		long					now;
 
 		while (running && !Thread.currentThread().isInterrupted())
 		{
-			selector.select(SELECT_TIMEOUT); // wait for events or timeout
+			selector.select(getSelectTimeout()); // wait for events or timeout
+			now = System.nanoTime();
+			if (running && now - lastTimeoutCheck >= TIMEOUT_CHECK_INTERVAL)
+			{
+				lastTimeoutCheck = now; // store moment of current timeout inspection
+				checkTimeouts(); // inspect connected clients before processing events
+			}
 			it = selector.selectedKeys().iterator();
 			while (running && it.hasNext())
 			{
@@ -72,8 +101,6 @@ public class Server implements AutoCloseable
 				else
 					handleClient(key);
 			}
-			if (running)
-				checkTimeouts(); // inspect connected clients after processing events
 		}
 	}
 
@@ -93,18 +120,25 @@ public class Server implements AutoCloseable
 				socket.close(); // close sockets without an associated client
 				return;
 			}
-			if (key.isReadable() && !SocketHandler.readClient(client, key))
+			if (key.isReadable() && client.sendBuffer == null
+				&& !SocketHandler.readClient(client, key))
 			{
 				disconnectClient(socket);
 				return;
 			}
-			if (key.isValid() && key.isWritable() && !SocketHandler.writeClient(client))
+			if (key.isValid() && key.isWritable() && client.sendBuffer != null
+				&& !SocketHandler.writeClient(client))
 				disconnectClient(socket); // disconnect after sending complete http response
 		}
 		catch (IOException e)
 		{
 			System.err.println("[CLIENT ERROR] >> " + e.getMessage());
 			disconnectClient(socket);
+		}
+		catch (RuntimeException e)
+		{
+			System.err.println("[CLIENT ERROR] >> Unexpected client processing error: " + e.getMessage());
+			disconnectClient(socket); // isolate unexpected client errors from event loop
 		}
 	}
 
@@ -120,6 +154,12 @@ public class Server implements AutoCloseable
 			return; // no pending connection is currently available
 		try
 		{
+			if (clients.size() >= MAX_CLIENTS)
+			{
+				System.err.println("[SERVER] >> Maximum client connections reached.");
+				socket.close(); // reject connection before allocating client resources
+				return;
+			}
 			socket.configureBlocking(false);
 			client = new Client(socket); // create client
 			socket.register(selector, SelectionKey.OP_READ);
@@ -130,7 +170,14 @@ public class Server implements AutoCloseable
 		catch (IOException e)
 		{
 			System.err.println("[CLIENT ERROR] >> " + e.getMessage());
-			socket.close();
+			try
+			{
+				socket.close();
+			}
+			catch (IOException closeError)
+			{
+				System.err.println("[CLIENT ERROR] >> " + closeError.getMessage());
+			}
 		}
 	}
 
@@ -146,7 +193,7 @@ public class Server implements AutoCloseable
 		int							i;
 
 		now = System.nanoTime(); // use a monotonic clock to measure elapsed time
-		socketsToClose = new ArrayList<>(); // store sockets to disconnect
+		socketsToClose = new ArrayList<>(); // defer disconnections until iteration is complete
 		it = clients.values().iterator();
 		while (it.hasNext())
 		{
@@ -170,6 +217,8 @@ public class Server implements AutoCloseable
 				if (now - client.requestStartedAt >= REQUEST_TIMEOUT)
 				{
 					System.out.println("[TIMEOUT] >> Request timeout: " + client.address);
+					if (client.request != null)
+						client.request.body = null; // release incomplete request body before sending timeout response
 					SocketHandler.sendTimeout(client, key); // queue HTTP 408 before closing
 				}
 			}
@@ -179,10 +228,11 @@ public class Server implements AutoCloseable
 				socketsToClose.add(client.socket);
 			}
 		}
+		// disconnect marked clients without modifying the map during iteration
 		i = 0;
 		while (i < socketsToClose.size())
 		{
-			disconnectClient(socketsToClose.get(i)); // iterate through stored sockets and disconnect them
+			disconnectClient(socketsToClose.get(i));
 			i++;
 		}
 	}
