@@ -73,6 +73,27 @@ server
 		proxy_set_header Upgrade \$http_upgrade;
 		proxy_set_header Connection \$connection_upgrade;
 	}
+
+	# forward api requests to java backend
+	location /api/ 
+	{
+		proxy_pass http://backend:${BACKEND_PORT};
+		proxy_http_version 1.1;
+
+		# preserve and forward info about original client request
+		proxy_set_header Host \$host;
+		proxy_set_header X-Real-IP \$remote_addr;
+		proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+		proxy_set_header X-Forwarded-Proto \$scheme;
+
+		# close upstream connection after each response
+		proxy_set_header Connection "close";
+
+		# configure upstream timeouts
+		proxy_connect_timeout 5s;
+		proxy_send_timeout 30s;
+		proxy_read_timeout 30s;
+	}
 }
 EOF
 echo "[NGINX] >> NGINX configuration created successfully."
