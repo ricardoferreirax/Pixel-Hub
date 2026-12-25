@@ -1,5 +1,6 @@
 package com.pixelhub.server;
 
+import com.pixelhub.multithreading.ThreadPool;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.channels.SelectionKey;
@@ -23,6 +24,7 @@ public class Server implements AutoCloseable
 	private final int			port;
 	private ServerSocketChannel	serverSocket;
 	private Selector			selector;
+	private ThreadPool			threadPool;
 	private volatile boolean	running;
 	private long				lastTimeoutCheck;
 	private final HashMap<SocketChannel, Client> clients;
@@ -33,6 +35,7 @@ public class Server implements AutoCloseable
 		this.running = false;
 		this.serverSocket = null;
 		this.selector = null;
+		this.threadPool = null;
 		this.lastTimeoutCheck = 0;
 		this.clients = new HashMap<>();
 	}
@@ -49,6 +52,7 @@ public class Server implements AutoCloseable
 		serverSocket.configureBlocking(false);
 		serverSocket.bind(address, BACKLOG);
 		serverSocket.register(selector, SelectionKey.OP_ACCEPT); // monitor incoming connections
+		threadPool = new ThreadPool(); // initialize reusable worker threads
 		lastTimeoutCheck = System.nanoTime(); // initialize periodic timeout inspection
 		running = true;
 		System.out.println("[SERVER] >> Listening on port " + port);
@@ -272,6 +276,8 @@ public class Server implements AutoCloseable
 
 		running = false;
 		System.out.println("[SERVER] >> Closing server resources...");
+		if (threadPool != null)
+			threadPool.close(); // stop worker threads and release thread pool resources
 		it = clients.values().iterator();
 		while (it.hasNext())
 		{
