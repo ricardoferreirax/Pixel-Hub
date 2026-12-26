@@ -4,67 +4,63 @@ import com.pixelhub.http.HttpRequest;
 import java.io.IOException;
 import java.nio.channels.SocketChannel;
 
-// represents a connected client and stores its socket, buffers,
-// parsed http request and connection timestamps
-public class Client implements AutoCloseable
+// represents a connected client and its current http communication state
+// client attributes are managed exclusively by the network event loop
+public final class Client
 {
-	private static final int	BUFFER_SIZE = 4096;
-	private static final int	REQUEST_SIZE = 16384;
-	final SocketChannel			socket;
-	final String				address;
-	final byte[]				recvBuffer;
-	final byte[]				requestBuffer;
-	final long					connectedAt;
-	long						lastActivity;
-	long						requestStartedAt;
-	long						processingStartedAt;
-	long						responseStartedAt;
-	boolean						processing;
-	boolean						headRequest;
-	byte[]						sendBuffer;
-	HttpRequest					request;
-	int							requestSize;
-	int							bodySize;
-	int							pendingBytes;
-	int							sendOffset;
+	private static final int	BUFFER_SIZE = 4096; // max bytes received during a single socket read
+	private static final int	REQUEST_SIZE = 16384; // max accumulated http header size
+	public final SocketChannel	socket; // non blocking socket associated with client
+	public final String			address; // remote client address used for identification and logging
+	public final byte[]			recvBuffer; // temporary buffer used to receive incoming socket bytes
+	public final byte[]			requestBuffer; // persistent buffer used to fragment fragmented http headers
+	public final long			connectedAt; // moment when client connection was established
+	public long					lastActivity; // moment when bytes were last received or sent
+	public long					requestStartedAt; // moment when first request bytes were received
+	public long					processingStartedAt; // moment when asynchronous task was accepted
+	public long					responseStartedAt; // moment when response transmission became pending
+	public boolean				processing; // indicates if client is waiting for an asynchronous result
+	public boolean				headRequest; // indicates if response must exclude message body
+	public byte[]				sendBuffer; // complete response waiting for socket transmission
+	public HttpRequest			request; // current request owned by event loop until task submission
+	public int					requestSize; // total nbr of appended http header bytes
+	public int					bodySize; // total nbr of received http body bytes
+	public int					pendingBytes; // nbr of response bytes remaining to be sent
+	public int					sendOffset; // pos of first unsent byte inside response buffer
 
-	// init a connected client, allocate buffers and initialize
-	// timestamps used to monitor connection activity
 	public Client(SocketChannel socket) throws IOException
 	{
 		this.socket = socket;
-		this.address = socket.getRemoteAddress().toString(); // store client address
-		this.recvBuffer = new byte[BUFFER_SIZE]; // store incoming socket data
-		this.requestBuffer = new byte[REQUEST_SIZE]; // accumulate http headers
-		this.connectedAt = System.nanoTime(); // moment when client connected to server
-		this.lastActivity = this.connectedAt; // last moment when client sent or received data
-		this.requestStartedAt = 0; // moment when first bytes of request were received
+		this.address = socket.getRemoteAddress().toString();
+		this.recvBuffer = new byte[BUFFER_SIZE];
+		this.requestBuffer = new byte[REQUEST_SIZE];
+		this.connectedAt = System.nanoTime();
+		this.lastActivity = connectedAt;
+		this.requestStartedAt = 0;
 		this.processingStartedAt = 0; // moment when asynchronous processing started
-		this.responseStartedAt = 0; // moment when response was ready to be sent
+		this.responseStartedAt = 0;
 		this.processing = false; // no asynchronous task is currently pending
 		this.headRequest = false; // request method has not been determined yet
-		this.sendBuffer = null;
-		this.request = null; // no http request has been parsed yet
-		this.requestSize = 0; // accumulated header bytes
-		this.bodySize = 0; // received http body bytes
-		this.pendingBytes = 0; // bytes waiting to be sent
-		this.sendOffset = 0; // pos of first unsent byte inside response buffer
+		this.sendBuffer = null; // no response is pending
+		this.request = null; // no request is currently owned by event loop
+		this.requestSize = 0;
+		this.bodySize = 0;
+		this.pendingBytes = 0;
+		this.sendOffset = 0;
 	}
 
-	// update timestamp when bytes are successfully received or sent through client socket
-	void updateActivity()
+	// update client activity after successful socket communication
+	public void updateActivity()
 	{
 		lastActivity = System.nanoTime();
 	}
 
-	// close client socket and release associated network resources when client
-	// disconnects or server shuts down
-	@Override
+	// close client socket and release associated network resources
 	public void close()
 	{
 		try
 		{
-			socket.close(); // close connection
+			socket.close();
 		}
 		catch (IOException e)
 		{

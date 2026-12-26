@@ -8,10 +8,10 @@ import java.util.concurrent.TimeUnit;
 // manage reusable worker threads and bounded asynchronous task execution
 public final class ThreadPool implements AutoCloseable
 {
-	private static final int			WORKER_COUNT = 4;
-	private static final int			QUEUE_CAPACITY = 256;
-	private static final long			SHUTDOWN_TIMEOUT = 5;
-	private final ThreadPoolExecutor	executor;
+	private static final int			WORKER_COUNT = 4; // nbr of reusable worker threads
+	private static final int			QUEUE_CAPACITY = 256; // max nbr of tasks waiting for execution
+	private static final long			SHUTDOWN_TIMEOUT = 5; // max waiting time in seconds for each shutdown attempt
+	private final ThreadPoolExecutor	executor; // manages worker lifecycle, task queue and concurrent execution
 
 	public ThreadPool()
 	{
@@ -24,7 +24,9 @@ public final class ThreadPool implements AutoCloseable
 			new ArrayBlockingQueue<>(QUEUE_CAPACITY),
 			new ThreadPoolExecutor.AbortPolicy()
 		);
-		executor.prestartAllCoreThreads(); // initialize all core worker threads before receiving tasks
+
+		// initialize all core worker threads before receiving tasks
+		executor.prestartAllCoreThreads();
 		System.out.println("[THREAD POOL] >> Worker threads: " + WORKER_COUNT);
 		System.out.println("[THREAD POOL] >> Queue capacity: " + QUEUE_CAPACITY);
 	}

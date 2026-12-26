@@ -3,15 +3,14 @@ package com.pixelhub.server;
 import com.pixelhub.http.HttpRequest;
 import com.pixelhub.http.HttpResponse;
 import com.pixelhub.http.HttpRouter;
-import com.pixelhub.multithreading.ThreadPool;
 import com.pixelhub.multithreading.TaskResult;
+import com.pixelhub.multithreading.ThreadPool;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -21,23 +20,26 @@ import java.util.concurrent.TimeUnit;
 // dispatch expensive operations to worker threads and process completed results
 public class Server implements AutoCloseable
 {
-	private static final int	BACKLOG = 128;
-	private static final int	MAX_CLIENTS = 1024;
-	private static final int	MAX_PENDING_TASKS = 260;
-	private static final long	TIMEOUT_CHECK_INTERVAL = TimeUnit.SECONDS.toNanos(1);
-	private static final long	IDLE_TIMEOUT = TimeUnit.SECONDS.toNanos(30);
-	private static final long	REQUEST_TIMEOUT = TimeUnit.SECONDS.toNanos(15);
-	private static final long	PROCESSING_TIMEOUT = TimeUnit.SECONDS.toNanos(15);
-	private static final long	RESPONSE_TIMEOUT = TimeUnit.SECONDS.toNanos(15);
-	private final int			port;
-	private ServerSocketChannel	serverSocket;
-	private Selector			selector;
-	private ThreadPool			threadPool;
-	private volatile boolean	running;
-	private long				lastTimeoutCheck;
-	private int					pendingTasks;
-	private final HashMap<SocketChannel, Client> clients;
-	private final ConcurrentLinkedQueue<TaskResult> results;
+	private static final int	BACKLOG = 128; // max nbr of pending connections in listening socket
+	private static final int	MAX_CLIENTS = 1024; // max nbr of simultaneously connected clients
+	private static final int	MAX_PENDING_TASKS = 260; // max nbr of accepted tasks whose results have not been consumed
+	private static final long	TIMEOUT_CHECK_INTERVAL = TimeUnit.SECONDS.toNanos(1); // interval between client timeout inspections
+	private static final long	IDLE_TIMEOUT = TimeUnit.SECONDS.toNanos(30); // max time waiting for initial request bytes
+	private static final long	REQUEST_TIMEOUT = TimeUnit.SECONDS.toNanos(15); // max time to receive complete request
+	private static final long	PROCESSING_TIMEOUT = TimeUnit.SECONDS.toNanos(15); // max time for asynchronous queueing and processing
+	private static final long	RESPONSE_TIMEOUT = TimeUnit.SECONDS.toNanos(15); // max time to send complete response
+
+	private final int			port; // network port used by listening socket
+	private ServerSocketChannel	serverSocket; // listening socket managed by event loop
+	private Selector			selector; // monitors network events and receives wakeup notifications
+	private ThreadPool			threadPool; // manages reusable worker threads and asynchronous tasks
+	private volatile boolean	running; // controls event loop execution
+	private long				lastTimeoutCheck; // moment of last client timeout inspection
+	private int					pendingTasks; // nbr of accepted tasks whose results have not been consumed
+	private final HashMap<SocketChannel, Client> clients; // connected clients managed by event loop
+	private final ConcurrentLinkedQueue<TaskResult> results; // thread safe queue shared between workers and event loop
+	private final Object		resultLock; // synchronizes result publication with server cleanup
+	private boolean				acceptingResults; // indicates if workers can publish results
 
 	public Server(int port)
 	{
@@ -47,9 +49,11 @@ public class Server implements AutoCloseable
 		this.selector = null;
 		this.threadPool = null;
 		this.lastTimeoutCheck = 0;
-		this.pendingTasks = 0; // number of accepted tasks whose results have not been consumed
-		this.clients = new HashMap<>(); // connected clients managed exclusively by event loop
-		this.results = new ConcurrentLinkedQueue<>(); // thread-safe queue shared between workers and event loop
+		this.pendingTasks = 0;
+		this.clients = new HashMap<>();
+		this.results = new ConcurrentLinkedQueue<>();
+		this.resultLock = new Object(); // create independent monitor for result publication
+		this.acceptingResults = false; // prevent result publication before server initialization
 	}
 
 	// create listening socket and network event monitor
@@ -66,6 +70,10 @@ public class Server implements AutoCloseable
 		serverSocket.register(selector, SelectionKey.OP_ACCEPT); // monitor incoming connections
 		threadPool = new ThreadPool(); // initialize reusable worker threads
 		lastTimeoutCheck = System.nanoTime(); // initialize periodic timeout inspection
+		synchronized (resultLock) // protect access to shared result publication state
+		{
+			acceptingResults = true; // allow workers to publish completed responses
+		}
 		running = true;
 		System.out.println("[SERVER] >> Listening on port " + port);
 	}
@@ -99,8 +107,10 @@ public class Server implements AutoCloseable
 		while (running && !Thread.currentThread().isInterrupted())
 		{
 			selector.select(getSelectTimeout()); // wait for network events, worker results or timeout
+			if (!running || Thread.currentThread().isInterrupted())
+				break; // stop processing network events after termination request
 			now = System.nanoTime();
-			if (running && now - lastTimeoutCheck >= TIMEOUT_CHECK_INTERVAL)
+			if (now - lastTimeoutCheck >= TIMEOUT_CHECK_INTERVAL)
 			{
 				lastTimeoutCheck = now; // store moment of current timeout inspection
 				checkTimeouts(); // inspect connected clients before processing events
@@ -160,7 +170,7 @@ public class Server implements AutoCloseable
 		}
 	}
 
-	// accept pending connection and initialize a new client.
+	// accept pending connection and initialize a new client
 	// configure accepted socket, register it with selector and store it inside client map
 	private void acceptClient() throws IOException
 	{
@@ -185,9 +195,10 @@ public class Server implements AutoCloseable
 			System.out.println("[SERVER] >> New client connected: " + client.address);
 			System.out.println("[SERVER] >> Connected clients: " + clients.size());
 		}
-		catch (IOException e)
+		catch (IOException | RuntimeException e)
 		{
 			System.err.println("[CLIENT ERROR] >> " + e.getMessage());
+			clients.remove(socket); // remove partially initialized client if necessary
 			try
 			{
 				socket.close();
@@ -207,7 +218,7 @@ public class Server implements AutoCloseable
 		SocketChannel	socket;
 		Runnable		task;
 
-		if (pendingTasks >= MAX_PENDING_TASKS)
+		if (!running || pendingTasks >= MAX_PENDING_TASKS)
 			return (false); // prevent excessive accumulation of tasks and completed results
 		request = client.request; // capture complete request independently from client object
 		socket = client.socket; // capture connection identity without accessing client inside worker
@@ -215,7 +226,7 @@ public class Server implements AutoCloseable
 		{
 			public void run()
 			{
-				byte[] response; // store generated response without accessing client inside worker
+				byte[] response;
 
 				try
 				{
@@ -227,21 +238,26 @@ public class Server implements AutoCloseable
 					response = HttpResponse.errorResponse(500); // convert unexpected task error into http response
 				}
 				request.body = null; // worker no longer needs request body after processing
-				results.add(new TaskResult(socket, response)); // publish completed response into thread-safe result queue
-				selector.wakeup(); // notify event loop that a new response is available
+				synchronized (resultLock) // prevent concurrent result publication and server cleanup
+				{
+					if (!acceptingResults)
+						return; // discard result when server is shutting down
+					results.add(new TaskResult(socket, response)); // publish completed response into thread result queue
+					selector.wakeup(); // notify event loop that a new response is available
+				}
 			}
 		};
-		if (!threadPool.submit(task)) // if executor queue is full or thread pool is shutting down -> reject task
+		if (!threadPool.submit(task))
 		{
 			System.err.println("[THREAD POOL] >> Task rejected.");
-			return (false);
+			return (false); // executor queue is full or thread pool is shutting down -> reject task and keep connection open for additional requests
 		}
 		pendingTasks++; // register accepted task until its result is consumed
 		client.processing = true; // client is now waiting for asynchronous processing
 		client.processingStartedAt = System.nanoTime(); // start asynchronous processing timeout
 		client.request = null; // transfer exclusive request ownership to worker thread
 		key.interestOps(0); // suspend socket read and write events while task is pending
-		return (true);
+		return (true); // task accepted and client is now waiting for asynchronous result
 	}
 
 	// consume completed asynchronous results inside network event loop
@@ -252,27 +268,28 @@ public class Server implements AutoCloseable
 		Client			client;
 		SelectionKey	key;
 
-		result = results.poll(); // retrieve and remove first available result without waiting
+		result = results.poll(); // get and remove first available result without waiting
 		while (result != null)
 		{
 			pendingTasks--; // task is no longer pending even if its client has disconnected
 			client = clients.get(result.socket); // find connection associated with completed task
 			if (client != null && client.processing)
 			{
-				key = client.socket.keyFor(selector); // retrieve client's network event registration
-				if (key != null && key.isValid())
+				try
 				{
-					if (System.nanoTime() - client.processingStartedAt >= PROCESSING_TIMEOUT)
-					{
+					key = client.socket.keyFor(selector); // get client's event registration
+					if (key == null || !key.isValid())
+						disconnectClient(result.socket); // remove invalid connection
+					else if (System.nanoTime() - client.processingStartedAt >= PROCESSING_TIMEOUT)
 						SocketHandler.sendMessage(client, key, HttpResponse.errorResponse(503)); // discard expired result
-					}
 					else
-					{
 						SocketHandler.sendMessage(client, key, result.response); // prepare completed response for socket transmission
-					}
 				}
-				else
-					disconnectClient(result.socket); // remove invalid connection
+				catch (RuntimeException e)
+				{
+					System.err.println("[CLIENT ERROR] >> Result processing error: " + e.getMessage());
+					disconnectClient(result.socket); // isolate result processing errors from event loop
+				}
 			}
 			result = results.poll(); // continue processing available results until queue is empty
 		}
@@ -283,63 +300,70 @@ public class Server implements AutoCloseable
 	// also detect asynchronous tasks exceeding their processing deadline
 	private void checkTimeouts()
 	{
-		Iterator<Client>			it;
-		ArrayList<SocketChannel>	socketsToClose;
-		Client						client;
-		SelectionKey				key;
-		long						now;
-		int							i;
+		Iterator<Client>	it;
+		Client				client;
+		SelectionKey		key;
+		long				now;
+		boolean				disconnect;
 
-		now = System.nanoTime(); // use a monotonic clock to measure elapsed time
-		socketsToClose = new ArrayList<>(); // defer disconnections until iteration is complete
+		now = System.nanoTime(); // use a clock to measure elapsed time
 		it = clients.values().iterator();
 		while (it.hasNext())
 		{
 			client = it.next();
-			key = client.socket.keyFor(selector);
-			if (key == null || !key.isValid())
+			disconnect = false; // determine if current client must be disconnected
+			try
 			{
-				socketsToClose.add(client.socket); // mark invalid connection for cleanup
-				continue;
-			}
-			if (client.sendBuffer != null) // client has a pending response
-			{
-				if (now - client.responseStartedAt >= RESPONSE_TIMEOUT)
+				key = client.socket.keyFor(selector);
+				if (key == null || !key.isValid())
+					disconnect = true; // mark invalid connection for cleanup
+				else if (client.sendBuffer != null) // client has a pending response
 				{
-					System.out.println("[TIMEOUT] >> Response timeout: " + client.address);
-					socketsToClose.add(client.socket);
+					if (now - client.responseStartedAt >= RESPONSE_TIMEOUT)
+					{
+						System.out.println("[TIMEOUT] >> Response timeout: " + client.address);
+						disconnect = true;
+					}
+				}
+				else if (client.processing) // client is waiting for asynchronous task completion
+				{
+					if (now - client.processingStartedAt >= PROCESSING_TIMEOUT)
+					{
+						System.out.println("[TIMEOUT] >> Processing timeout: " + client.address);
+						SocketHandler.sendMessage(client, key, HttpResponse.errorResponse(503)); // stop waiting for expired task
+					}
+				}
+				else if (client.requestSize > 0) // client has an incomplete request
+				{
+					if (now - client.requestStartedAt >= REQUEST_TIMEOUT)
+					{
+						System.out.println("[TIMEOUT] >> Request timeout: " + client.address);
+						if (client.request != null)
+							client.request.body = null; // release incomplete request body before sending timeout response
+						SocketHandler.sendTimeout(client, key); // queue HTTP 408 before closing
+					}
+				}
+				else if (now - client.lastActivity >= IDLE_TIMEOUT)
+				{
+					System.out.println("[TIMEOUT] >> Idle client: " + client.address);
+					disconnect = true;
 				}
 			}
-			else if (client.processing) // client is waiting for asynchronous task completion
+			catch (RuntimeException e)
 			{
-				if (now - client.processingStartedAt >= PROCESSING_TIMEOUT)
-				{
-					System.out.println("[TIMEOUT] >> Processing timeout: " + client.address);
-					SocketHandler.sendMessage(client, key, HttpResponse.errorResponse(503)); // stop waiting for expired task
-				}
+				System.err.println("[CLIENT ERROR] >> Timeout processing error: " + e.getMessage());
+				disconnect = true; // isolate unexpected timeout processing errors
 			}
-			else if (client.requestSize > 0) // client has an incomplete request
+			if (disconnect)
 			{
-				if (now - client.requestStartedAt >= REQUEST_TIMEOUT)
-				{
-					System.out.println("[TIMEOUT] >> Request timeout: " + client.address);
-					if (client.request != null)
-						client.request.body = null; // release incomplete request body before sending timeout response
-					SocketHandler.sendTimeout(client, key); // queue HTTP 408 before closing
-				}
+				key = client.socket.keyFor(selector); // get client's event registration
+				if (key != null)
+					key.cancel(); // cancel socket registration
+				it.remove(); // remove current client without invalidating iteration
+				client.close(); // close disconnected client socket
+				System.out.println("[SERVER] >> Client disconnected: " + client.address);
+				System.out.println("[SERVER] >> Connected clients: " + clients.size());
 			}
-			else if (now - client.lastActivity >= IDLE_TIMEOUT)
-			{
-				System.out.println("[TIMEOUT] >> Idle client: " + client.address);
-				socketsToClose.add(client.socket);
-			}
-		}
-		// disconnect marked clients without modifying the map during iteration
-		i = 0;
-		while (i < socketsToClose.size())
-		{
-			disconnectClient(socketsToClose.get(i));
-			i++;
 		}
 	}
 
@@ -362,9 +386,10 @@ public class Server implements AutoCloseable
 	}
 
 	// request termination of server event loop
+	// can be called by shutdown thread while event loop is waiting for events
 	public void stop()
 	{
-		running = false;
+		running = false; // notify event loop that server must terminate
 		if (selector != null)
 			selector.wakeup(); // unblock selector waiting for network events
 	}
@@ -379,9 +404,13 @@ public class Server implements AutoCloseable
 
 		running = false;
 		System.out.println("[SERVER] >> Closing server resources...");
+		synchronized (resultLock) // prevent workers from publishing results during resource cleanup
+		{
+			acceptingResults = false; // disable further result publication
+			results.clear(); // discard responses that will no longer be sent
+		}
 		if (threadPool != null)
-			threadPool.close(); // stop worker threads and release thread pool resources
-		results.clear(); // discard responses that will no longer be sent
+			threadPool.close(); // stop worker threads without holding resultLock
 		pendingTasks = 0; // reset asynchronous task accounting
 		it = clients.values().iterator();
 		while (it.hasNext())
