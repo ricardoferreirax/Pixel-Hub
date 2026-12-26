@@ -17,7 +17,10 @@ public class Client implements AutoCloseable
 	final long					connectedAt;
 	long						lastActivity;
 	long						requestStartedAt;
+	long						processingStartedAt;
 	long						responseStartedAt;
+	boolean						processing;
+	boolean						headRequest;
 	byte[]						sendBuffer;
 	HttpRequest					request;
 	int							requestSize;
@@ -36,7 +39,10 @@ public class Client implements AutoCloseable
 		this.connectedAt = System.nanoTime(); // moment when client connected to server
 		this.lastActivity = this.connectedAt; // last moment when client sent or received data
 		this.requestStartedAt = 0; // moment when first bytes of request were received
+		this.processingStartedAt = 0; // moment when asynchronous processing started
 		this.responseStartedAt = 0; // moment when response was ready to be sent
+		this.processing = false; // no asynchronous task is currently pending
+		this.headRequest = false; // request method has not been determined yet
 		this.sendBuffer = null;
 		this.request = null; // no http request has been parsed yet
 		this.requestSize = 0; // accumulated header bytes

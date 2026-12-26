@@ -61,6 +61,7 @@ public final class SocketHandler
 		if (request == null)
 			return (400); // reject malformed request with bad request
 		client.request = request; // associate parsed request with connected client
+		client.headRequest = "HEAD".equals(request.method); // preserve request method independently from request ownership
 		if (!request.version.equals("HTTP/1.0") && !request.version.equals("HTTP/1.1"))
 			return (505); // reject unsupported http versions
 		status = HttpParser.parseHeaders(request, client.requestBuffer, client.requestSize); // extract and validate individual header fields
@@ -79,15 +80,18 @@ public final class SocketHandler
 
 	// store generated response inside client send buffer, initialize response timestamp and
 	// enable socket write events
-	private static void sendMessage(Client client, SelectionKey key, byte[] response)
+	// this function must only be called by the network event loop
+	static void sendMessage(Client client, SelectionKey key, byte[] response)
 	{
 		int i;
 
+		client.processing = false; // client is no longer waiting for asynchronous processing
+		client.processingStartedAt = 0; // reset asynchronous processing timestamp
 		client.sendBuffer = response; // store complete response
 		client.pendingBytes = response.length; // register total bytes waiting to be sent
 		client.sendOffset = 0; // start transmission at first byte of response
 		client.responseStartedAt = System.nanoTime(); // start response transmission timeout
-		if (client.request != null && "HEAD".equals(client.request.method)) // HEAD requests must only receive response headers, not a message body
+		if (client.headRequest) // HEAD requests must only receive response headers, not a message body
 		{
 			i = 4; // bytes required to detect end of headers (\r\n\r\n)
 			while (i < response.length && !HttpParser.headersComplete(response, i))
@@ -110,7 +114,7 @@ public final class SocketHandler
 	// receive incoming data and append fragmented requests
 	// update connection activity, validate headers and wait until all expected
 	// body bytes have arrived before forwarding complete request to router
-	public static boolean readClient(Client client, SelectionKey key) throws IOException
+	public static boolean readClient(Server server, Client client, SelectionKey key) throws IOException
 	{
 		int		bytesRead;
 		int		status;
@@ -157,6 +161,15 @@ public final class SocketHandler
 		{
 			System.out.println("[HTTP] >> Waiting for remaining body.");
 			return (true); // continue monitoring read events until complete body has arrived
+		}
+		if (HttpRouter.isAsync(client.request)) // forward expensive operations to worker threads instead of blocking event loop
+		{
+			if (!server.submitTask(client, key))
+			{
+				client.request = null; // release request when task cannot be accepted
+				sendMessage(client, key, HttpResponse.errorResponse(503)); // server is temporarily overloaded
+			}
+			return (true); // keep connection open while waiting for asynchronous response
 		}
 		response = HttpRouter.route(client.request); // find requested endpoint and generate corresponding response
 		client.request.body = null; // request processing is complete and body is no longer required

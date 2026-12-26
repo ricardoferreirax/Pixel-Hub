@@ -2,7 +2,7 @@ package com.pixelhub.http;
 
 import java.util.HashMap; // store http paths and their supported methods
 
-// store registered http endpoints and determine which function must process 
+// store registered http endpoints and determine which function must process
 // each incoming http request
 public final class HttpRouter
 {
@@ -14,13 +14,21 @@ public final class HttpRouter
 	{
 		routes = new HashMap<>(); // create a routing table shared by all requests
 		routes.put("/api/health", new String[]{"GET", "HEAD"}); // allow GET and HEAD requests on health endpoint
+		routes.put("/api/async", new String[]{"GET", "HEAD"}); // temporary endpoint for asynchronous processing
 	}
 
 	private HttpRouter()
 	{
 	}
 
-	// search for requested path and verify if method is allowed, execute function associated with 
+	// determine whether requested endpoint requires asynchronous processing
+	// only valid requests for expensive endpoints are forwarded to worker threads
+	public static boolean isAsync(HttpRequest request)
+	{
+		return ("/api/async".equals(request.path) && ("GET".equals(request.method) || "HEAD".equals(request.method)));
+	}
+
+	// search for requested path and verify if method is allowed, execute function associated with
 	// requested endpoint or return corresponding error when request cannot be processed
 	public static byte[] route(HttpRequest request)
 	{
@@ -35,20 +43,22 @@ public final class HttpRouter
 			allowed = String.join(", ", methods);
 			return (HttpResponse.methodNotAllowed(allowed)); // return 405 and inform client which methods are accepted
 		}
-		switch (request.path) // select the function to execute according to requested path
+		switch (request.path) // select function to execute according to requested path
 		{
 			case "/api/health": // client requested backend health endpoint
 				return (health()); // execute health and return its complete response
+			case "/api/async": // client requested asynchronous endpoint
+				return (async()); // execute operation inside worker thread
 			default:
 				return (HttpResponse.errorResponse(500)); // report an internal routing configuration error
 		}
 	}
 
-	// compare method received from client with each method registered for 
+	// compare method received from client with each method registered for
 	// requested endpoint, stop searching as soon as an exact match is found
 	private static boolean isMethodAllowed(String[] methods, String method)
 	{
-		int	i;
+		int i;
 
 		i = 0; // first registered method
 		while (i < methods.length)
@@ -69,5 +79,25 @@ public final class HttpRouter
 		body = "{\"status\":\"ok\",\"service\":\"pixel-hub\",\"version\":\"0.1.0\"}"; // backend information
 		System.out.println("[HTTP] >> Health endpoint requested.");
 		return (HttpResponse.jsonResponse(200, body)); // build a complete 200 response
+	}
+
+	// simulate an expensive operation to verify asynchronous task processing
+	// this temporary endpoint must execute inside a worker thread
+	private static byte[] async()
+	{
+		String	body;
+
+		System.out.println("[HTTP] >> Async endpoint requested by " + Thread.currentThread().getName());
+		try
+		{
+			Thread.sleep(3000); // simulate a blocking operation for three seconds
+		}
+		catch (InterruptedException e)
+		{
+			Thread.currentThread().interrupt(); // preserve interruption status during shutdown
+			return (HttpResponse.errorResponse(503));
+		}
+		body = "{\"status\":\"ok\",\"message\":\"Asynchronous task completed\"}";
+		return (HttpResponse.jsonResponse(200, body));
 	}
 }
