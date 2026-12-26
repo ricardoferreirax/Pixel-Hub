@@ -16,6 +16,9 @@ MAIN = com.pixelhub.Main
 
 SRCS = $(SRC_DIR)Main.java \
 		$(SRC_DIR)utils/Parser.java \
+		$(SRC_DIR)utils/CharUtils.java \
+		$(SRC_DIR)utils/ByteUtils.java \
+		$(SRC_DIR)utils/Logger.java \
 		$(SRC_DIR)server/Server.java \
 		$(SRC_DIR)server/Client.java \
 		$(SRC_DIR)server/SocketHandler.java \
@@ -23,6 +26,7 @@ SRCS = $(SRC_DIR)Main.java \
 		$(SRC_DIR)http/HttpRequest.java \
 		$(SRC_DIR)http/HttpResponse.java \
 		$(SRC_DIR)http/HttpParser.java \
+		$(SRC_DIR)http/HttpValidator.java \
 		$(SRC_DIR)http/HttpRouter.java \
 		$(SRC_DIR)multithreading/ThreadPool.java \
 		$(SRC_DIR)multithreading/TaskResult.java
