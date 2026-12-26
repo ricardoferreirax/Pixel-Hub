@@ -21,6 +21,7 @@ SRCS = $(SRC_DIR)Main.java \
 		$(SRC_DIR)utils/Logger.java \
 		$(SRC_DIR)server/Server.java \
 		$(SRC_DIR)server/Client.java \
+		$(SRC_DIR)server/ClientManager.java \
 		$(SRC_DIR)server/SocketHandler.java \
 		$(SRC_DIR)server/ShutdownHandler.java \
 		$(SRC_DIR)http/HttpRequest.java \
@@ -29,7 +30,8 @@ SRCS = $(SRC_DIR)Main.java \
 		$(SRC_DIR)http/HttpValidator.java \
 		$(SRC_DIR)http/HttpRouter.java \
 		$(SRC_DIR)multithreading/ThreadPool.java \
-		$(SRC_DIR)multithreading/TaskResult.java
+		$(SRC_DIR)multithreading/TaskResult.java \
+		$(SRC_DIR)multithreading/TaskManager.java \
 
 # default rule used to compile and package application
 all: $(NAME)

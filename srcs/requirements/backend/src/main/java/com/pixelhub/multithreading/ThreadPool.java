@@ -10,12 +10,14 @@ public final class ThreadPool implements AutoCloseable
 {
 	private static final int			WORKER_COUNT = 4; // nbr of reusable worker threads
 	private static final int			QUEUE_CAPACITY = 256; // max nbr of tasks waiting for execution
-	private static final long			SHUTDOWN_TIMEOUT = 5; // max waiting time in seconds for each shutdown attempt
+	static final int					MAX_PENDING_TASKS = WORKER_COUNT + QUEUE_CAPACITY; // max outstanding tasks
+	private static final long			SHUTDOWN_TIMEOUT = 5; // max waiting time in seconds per shutdown attempt
 	private final ThreadPoolExecutor	executor; // manages worker lifecycle, task queue and concurrent execution
 
+	// create fixed worker pool and bounded task queue
+	// start all worker threads before receiving tasks
 	public ThreadPool()
 	{
-		// create worker threads using default thread factory
 		this.executor = new ThreadPoolExecutor(
 			WORKER_COUNT,
 			WORKER_COUNT,
@@ -24,8 +26,6 @@ public final class ThreadPool implements AutoCloseable
 			new ArrayBlockingQueue<>(QUEUE_CAPACITY),
 			new ThreadPoolExecutor.AbortPolicy()
 		);
-
-		// initialize all core worker threads before receiving tasks
 		executor.prestartAllCoreThreads();
 		System.out.println("[THREAD POOL] >> Worker threads: " + WORKER_COUNT);
 		System.out.println("[THREAD POOL] >> Queue capacity: " + QUEUE_CAPACITY);

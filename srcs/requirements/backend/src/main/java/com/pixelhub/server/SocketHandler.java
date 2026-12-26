@@ -4,182 +4,197 @@ import com.pixelhub.http.HttpParser;
 import com.pixelhub.http.HttpRequest;
 import com.pixelhub.http.HttpResponse;
 import com.pixelhub.http.HttpRouter;
+import com.pixelhub.multithreading.TaskManager;
+import com.pixelhub.utils.ByteUtils;
+import com.pixelhub.utils.Logger;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
+import java.nio.channels.SocketChannel;
 
 // handle socket communication between server and connected clients
-// receive fragmented requests, forward complete requests to router and send
-// generated responses through corresponding client socket
-public final class SocketHandler
+// receive fragmented requests, forward complete requests to router and send responses
+final class SocketHandler
 {
-	private SocketHandler()
+	private static final int	BUFFER_SIZE = 4096; // max bytes received during a single read
+	private final byte[]		recvBuffer; // receive buffer shared by event loop
+	private final ByteBuffer	readBuffer; // reusable buffer used by socket reads
+
+	// initialize a single receive buffer for all sockets managed by event loop
+	SocketHandler()
 	{
+		this.recvBuffer = new byte[BUFFER_SIZE];
+		this.readBuffer = ByteBuffer.wrap(recvBuffer);
 	}
 
 	// append incoming header bytes to persistent request buffer and preserve
-	// previously received bytes, return first pos after headers
-	private static int appendRequest(Client client, int size)
+	// previously received bytes, return first pos after headers or -1 if incomplete
+	private int appendRequest(Client client, int size)
 	{
-		int i;
+		byte[]	buffer;
+		int		capacity;
+		int		i;
 
-		i = 0; // first byte received from socket
-		while (i < size && client.requestSize < client.requestBuffer.length)
+		i = 0;
+		while (i < size && client.requestSize < Client.MAX_REQUEST_SIZE)
 		{
-			client.requestBuffer[client.requestSize] = client.recvBuffer[i]; // append current byte into request buffer
-			client.requestSize++; // update total number of appended header bytes
-			i++; // next byte
-			if (HttpParser.headersComplete(client.requestBuffer, client.requestSize)) // check if last four bytes contain \r\n\r\n
-				return (i); // return first pos where body may begin
+			if (client.requestSize == client.requestBuffer.length)
+			{
+				capacity = client.requestBuffer.length * 2; // double capacity to room more header bytes
+				if (capacity > Client.MAX_REQUEST_SIZE)
+					capacity = Client.MAX_REQUEST_SIZE; // limit buffer growth to max header size
+				buffer = new byte[capacity];
+				System.arraycopy(client.requestBuffer, 0, buffer, 0, client.requestSize);
+				client.requestBuffer = buffer;
+			}
+			client.requestBuffer[client.requestSize] = recvBuffer[i]; // append next header byte to buffer
+			client.requestSize++;
+			i++;
+			if (ByteUtils.headersComplete(client.requestBuffer, client.requestSize))
+				return (i); // return first pos after complete headers
 		}
-		return (-1); // complete headers have not been received
+		return (-1);
 	}
 
-	// copy incoming body bytes from receive buffer into request body and
-	// preserve previously received bytes
-	private static void appendBody(Client client, int i, int size)
+	// copy incoming body bytes into request body and preserve previously received bytes
+	// never copy more bytes than declared content length
+	private void appendBody(Client client, int i, int size)
 	{
-		while (i < size && client.bodySize < client.request.contentLength) // process available bytes without exceeding body size
+		int count;
+		int remaining;
+
+		count = size - i;
+		remaining = client.request.contentLength - client.bodySize;
+		if (count > remaining)
+			count = remaining;
+		if (count > 0)
 		{
-			client.request.body[client.bodySize] = client.recvBuffer[i]; // append current byte into request body
-			client.bodySize++; // update total number of body bytes
-			i++; // next byte
+			System.arraycopy(recvBuffer, i, client.request.body, client.bodySize, count);
+			client.bodySize += count;
 		}
 	}
 
 	// parse request line and headers before processing message body
-	// and validate version and Content-Length
-	private static int prepareRequest(Client client)
+	// allocate body only after all request metadata has been validated
+	private int prepareRequest(Client client)
 	{
 		HttpRequest	request;
 		int			status;
 
-		status = HttpParser.validateRequestLine(client.requestBuffer, client.requestSize); // validate raw request line and target size
+		request = new HttpRequest();
+		status = HttpParser.parseRequest(request, client.requestBuffer, client.requestSize);
+		client.headRequest = "HEAD".equals(request.method);
+		client.requestBuffer = null; // header bytes are no longer required
 		if (status != 0)
-			return (status); // propagate corresponding request line error
-		request = HttpParser.parseRequestLine(client.requestBuffer, client.requestSize); // extract method, path, query and version from request line
-		if (request == null)
-			return (400); // reject malformed request with bad request
-		client.request = request; // associate parsed request with connected client
-		client.headRequest = "HEAD".equals(request.method); // preserve request method independently from request ownership
-		if (!request.version.equals("HTTP/1.0") && !request.version.equals("HTTP/1.1"))
-			return (505); // reject unsupported http versions
-		status = HttpParser.parseHeaders(request, client.requestBuffer, client.requestSize); // extract and validate individual header fields
-		if (status != 0)
-			return (status); // reject malformed headers or exceeded header limits
-		status = HttpParser.parseContentLength(request); // validate content length and determine expected body size
-		if (status != 0)
-			return (status); // propagate corresponding error status
-		request.body = new byte[request.contentLength]; // allocate validated request body
-		System.out.println("[HTTP] >> Method: " + request.method);
-		System.out.println("[HTTP] >> Path: " + request.path);
-		System.out.println("[HTTP] >> Version: " + request.version);
-		System.out.println("[HTTP] >> Content-Length: " + request.contentLength);
-		return (0); // request line and headers were successfully processed
+			return (status);
+		client.request = request;
+		request.body = new byte[request.contentLength];
+		if (Logger.DEBUG)
+		{
+			System.out.println("[HTTP] >> Method: " + request.method);
+			System.out.println("[HTTP] >> Path: " + request.path);
+			System.out.println("[HTTP] >> Version: " + request.version);
+			System.out.println("[HTTP] >> Content-Length: " + request.contentLength);
+		}
+		return (0);
 	}
 
-	// store generated response inside client send buffer, initialize response timestamp and
-	// enable socket write events
-	// this function must only be called by the network event loop
+	// store generated response, initialize response timeout and enable socket write events
+	// release any request still owned by event loop and preserve head request semantics
 	static void sendMessage(Client client, SelectionKey key, byte[] response)
 	{
 		int i;
 
-		client.processing = false; // client is no longer waiting for asynchronous processing
-		client.processingStartedAt = 0; // reset asynchronous processing timestamp
-		client.sendBuffer = response; // store complete response
-		client.pendingBytes = response.length; // register total bytes waiting to be sent
-		client.sendOffset = 0; // start transmission at first byte of response
-		client.responseStartedAt = System.nanoTime(); // start response transmission timeout
-		if (client.headRequest) // HEAD requests must only receive response headers, not a message body
+		client.request = null;
+		client.requestBuffer = null;
+		client.processing = false;
+		client.processingStartedAt = 0;
+		client.sendBuffer = response;
+		client.pendingBytes = response.length;
+		client.sendOffset = 0;
+		client.responseStartedAt = System.nanoTime();
+		if (client.headRequest)
 		{
-			i = 4; // bytes required to detect end of headers (\r\n\r\n)
-			while (i < response.length && !HttpParser.headersComplete(response, i))
-				i++; // search until end of response headers
-			client.pendingBytes = i; // restrict socket transmission to headers
+			i = 4;
+			while (i < response.length && !ByteUtils.headersComplete(response, i))
+				i++;
+			client.pendingBytes = i;
 		}
-		key.interestOps(SelectionKey.OP_WRITE); // suspend reads and monitor write events
+		key.interestOps(SelectionKey.OP_WRITE);
 	}
 
-	// prepare http timeout response and wait for socket write readiness
-	// before sending response to client
-	static void sendTimeout(Client client, SelectionKey key)
-	{
-		byte[] response;
-
-		response = HttpResponse.errorResponse(408); // generate timeout response
-		sendMessage(client, key, response);
-	}
-
-	// receive incoming data and append fragmented requests
-	// update connection activity, validate headers and wait until all expected
-	// body bytes have arrived before forwarding complete request to router
-	public static boolean readClient(Server server, Client client, SelectionKey key) throws IOException
+	// receive fragmented requests and wait for all expected body bytes
+	// forward expensive operations to task manager and process lightweight requests directly
+	private boolean readClient(TaskManager tasks, Client client, SelectionKey key) throws IOException
 	{
 		int		bytesRead;
 		int		status;
 		int		i;
 		byte[]	response;
+		long	startedAt;
 
-		bytesRead = client.socket.read(ByteBuffer.wrap(client.recvBuffer)); // read incoming socket data into receive buffer
-		if (bytesRead == -1) // client has closed its sending side connection
+		readBuffer.clear();
+		bytesRead = client.socket.read(readBuffer);
+		if (bytesRead == -1) // client closed connection
 		{
 			if (client.requestSize == 0)
-				return (false); // no request bytes were received -> inform server that connection can be closed
-			if (client.request != null)
-				client.request.body = null; // release incomplete request body
-			sendMessage(client, key, HttpResponse.errorResponse(400)); // prepare error for an incomplete request
-			return (true); // keep socket available to attempt sending error response
+				return (false); // no request bytes received -> inform server that connection can be closed
+			sendMessage(client, key, HttpResponse.errorResponse(400)); // send bad request response before closing connection
+			return (true); // keep socket open to attempt sending error response
 		}
 		if (bytesRead == 0)
 			return (true); // has no available data -> continue monitoring incoming socket events
-		client.updateActivity(); // update timestamp only when bytes are received
+		client.updateActivity();
 		if (client.requestSize == 0)
-			client.requestStartedAt = client.lastActivity; // first bytes of request have arrived -> start request timeout
-		i = 0; // start processing at first byte received from socket
-		if (client.request == null) // request headers have not been completely parsed yet
+			client.requestStartedAt = client.lastActivity; // first request bytes received -> store timestamp for timeout checks
+		i = 0;
+		if (client.request == null)
 		{
-			i = appendRequest(client, bytesRead); // append incoming header bytes and find beginning of body
-			if (i == -1) // header terminator has not been found
+			i = appendRequest(client, bytesRead); // append incoming header bytes and preserve previously received bytes
+			if (i == -1) // header incomplete (header terminator not found)
 			{
-				if (client.requestSize == client.requestBuffer.length)
-					sendMessage(client, key, HttpResponse.errorResponse(431)); // reject headers exceeding buffer capacity
-				else
+				if (client.requestSize == Client.MAX_REQUEST_SIZE)
+					sendMessage(client, key, HttpResponse.errorResponse(431)); // reject headers exceeding max size limit
+				else if (Logger.DEBUG)
 					System.out.println("[HTTP] >> Waiting for remaining headers.");
-				return (true); // wait for additional socket data
+				return (true); // keep socket open to receive remaining header bytes
 			}
 			status = prepareRequest(client); // parse appended request line and headers, validate version and content length
 			if (status != 0)
 			{
-				response = HttpResponse.errorResponse(status); // generate error response
-				sendMessage(client, key, response); // store error and enable socket write events
-				return (true); // keep connection open until response is sent
+				sendMessage(client, key, HttpResponse.errorResponse(status));
+				return (true);
 			}
 		}
-		appendBody(client, i, bytesRead); // append body bytes received, together with or after headers
+		appendBody(client, i, bytesRead); // append body bytes received after complete headers and preserve previously received bytes
 		if (client.bodySize < client.request.contentLength)
 		{
-			System.out.println("[HTTP] >> Waiting for remaining body.");
-			return (true); // continue monitoring read events until complete body has arrived
+			if (Logger.DEBUG)
+				System.out.println("[HTTP] >> Waiting for remaining body.");
+			return (true);
 		}
-		if (HttpRouter.isAsync(client.request)) // forward expensive operations to worker threads instead of blocking event loop
+		if (HttpRouter.isAsync(client.request)) // forward expensive operations to worker threads and avoid blocking event loop
 		{
-			if (!server.submitTask(client, key))
+			startedAt = System.nanoTime();
+			if (!tasks.submit(client.request, client.socket, startedAt))
+				sendMessage(client, key, HttpResponse.errorResponse(503));
+			else
 			{
-				client.request = null; // release request when task cannot be accepted
-				sendMessage(client, key, HttpResponse.errorResponse(503)); // server is temporarily overloaded
+				client.request = null; // transfer request ownership to worker
+				client.processing = true;
+				client.processingStartedAt = startedAt;
+				key.interestOps(0);
 			}
-			return (true); // keep connection open while waiting for asynchronous response
+			return (true);
 		}
-		response = HttpRouter.route(client.request); // find requested endpoint and generate corresponding response
-		client.request.body = null; // request processing is complete and body is no longer required
+		response = HttpRouter.route(client.request);
 		sendMessage(client, key, response);
-		return (true); // keep connection open until complete response is sent
+		return (true);
 	}
 
-	// send pending response bytes through client socket, update connection
-	// activity and preserve unsent bytes when socket accepts only part of response
-	public static boolean writeClient(Client client) throws IOException
+	// send pending response bytes through client socket and update connection activity
+	// preserve unsent bytes using offset instead of moving data inside send buffer
+	private boolean writeClient(Client client) throws IOException
 	{
 		int bytesSent;
 
@@ -187,13 +202,45 @@ public final class SocketHandler
 			return (false); // there are no response bytes remaining -> connection can be closed
 		bytesSent = client.socket.write(ByteBuffer.wrap(client.sendBuffer, client.sendOffset, client.pendingBytes)); // send only remaining response bytes
 		if (bytesSent == 0)
-			return (true); // socket cannot accept more bytes -> continue monitoring write events
-		client.updateActivity(); // update timestamp only when bytes are sent
-		System.out.println("[SERVER] >> Sent " + bytesSent + " bytes to " + client.address);
-		client.pendingBytes -= bytesSent; // subtract sent bytes from total bytes waiting to be sent
-		client.sendOffset += bytesSent; // advance to first unsent byte without copying remaining bytes
-		if (client.pendingBytes > 0)
-			return (true); // part of response still needs to be sent -> continue monitoring socket write events
-		return (false); // complete response sent and connection can now be closed
+			return (true); // socket cannot accept more bytes -> continue monitoring write events and attempt sending remaining bytes later
+		client.updateActivity();
+		client.pendingBytes -= bytesSent; // subtract sent bytes from total waiting to be sent
+		client.sendOffset += bytesSent; // advance to first unsent byte for next write attempt
+		if (Logger.DEBUG)
+			System.out.println("[SERVER] >> Sent " + bytesSent + " bytes to " + client.address);
+		return (client.pendingBytes > 0); // there are still response bytes remaining -> keep socket open to attempt sending remaining bytes
+	}
+
+	// get client associated with current event and process socket readiness
+	// disconnect client after complete response or unexpected communication error
+	void handleClient(ClientManager clients, TaskManager tasks, SelectionKey key)
+	{
+		SocketChannel	socket;
+		Client			client;
+
+		socket = (SocketChannel)key.channel();
+		client = clients.get(socket);
+		try
+		{
+			if (client == null)
+			{
+				socket.close();
+				return;
+			}
+			if (key.isReadable() && !client.processing && client.sendBuffer == null
+				&& !readClient(tasks, client, key))
+			{
+				clients.disconnect(socket);
+				return;
+			}
+			if (key.isValid() && key.isWritable() && client.sendBuffer != null
+				&& !writeClient(client))
+				clients.disconnect(socket);
+		}
+		catch (IOException | RuntimeException e)
+		{
+			System.err.println("[CLIENT ERROR] >> " + e.getMessage());
+			clients.disconnect(socket);
+		}
 	}
 }
