@@ -1,6 +1,8 @@
 FROM debian:trixie
 
-RUN apt-get update && apt-get install -y openjdk-21-jdk-headless make && rm -rf /var/lib/apt/lists/*
+# install Java compiler, build tools and PostgreSQL JDBC driver
+RUN apt-get update && apt-get install -y openjdk-21-jdk-headless make libpostgresql-jdbc-java \
+	&& rm -rf /var/lib/apt/lists/*
 
 # set working directory for backend container
 WORKDIR /app

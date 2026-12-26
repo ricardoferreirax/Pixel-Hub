@@ -11,40 +11,45 @@ JFLAGS = -Xlint:all -Werror --release 21 -encoding UTF-8
 SRC_DIR = src/main/java/com/pixelhub/
 BUILD_DIR = build
 
+# path to PostgreSQL JDBC driver installed inside backend container
+JDBC_JAR = /usr/share/java/postgresql.jar
+
 # define application entry point
 MAIN = com.pixelhub.Main
 
 SRCS = $(SRC_DIR)Main.java \
-		$(SRC_DIR)utils/Parser.java \
-		$(SRC_DIR)utils/CharUtils.java \
-		$(SRC_DIR)utils/ByteUtils.java \
-		$(SRC_DIR)utils/Logger.java \
-		$(SRC_DIR)server/Server.java \
-		$(SRC_DIR)server/Client.java \
-		$(SRC_DIR)server/ClientManager.java \
-		$(SRC_DIR)server/SocketHandler.java \
-		$(SRC_DIR)server/ShutdownHandler.java \
-		$(SRC_DIR)http/HttpRequest.java \
-		$(SRC_DIR)http/HttpResponse.java \
-		$(SRC_DIR)http/HttpParser.java \
-		$(SRC_DIR)http/HttpValidator.java \
-		$(SRC_DIR)http/HttpRouter.java \
-		$(SRC_DIR)multithreading/ThreadPool.java \
-		$(SRC_DIR)multithreading/TaskResult.java \
-		$(SRC_DIR)multithreading/TaskManager.java \
+	   $(SRC_DIR)utils/Parser.java \
+	   $(SRC_DIR)utils/CharUtils.java \
+	   $(SRC_DIR)utils/ByteUtils.java \
+	   $(SRC_DIR)utils/Logger.java \
+	   $(SRC_DIR)server/Server.java \
+	   $(SRC_DIR)server/Client.java \
+	   $(SRC_DIR)server/ClientManager.java \
+	   $(SRC_DIR)server/SocketHandler.java \
+	   $(SRC_DIR)server/ShutdownHandler.java \
+	   $(SRC_DIR)http/HttpRequest.java \
+	   $(SRC_DIR)http/HttpResponse.java \
+	   $(SRC_DIR)http/HttpParser.java \
+	   $(SRC_DIR)http/HttpValidator.java \
+	   $(SRC_DIR)http/HttpRouter.java \
+	   $(SRC_DIR)multithreading/ThreadPool.java \
+	   $(SRC_DIR)multithreading/TaskResult.java \
+	   $(SRC_DIR)multithreading/TaskManager.java \
+	   $(SRC_DIR)database/DatabaseConfig.java \
+	   $(SRC_DIR)database/Database.java
 
 # default rule used to compile and package application
 all: $(NAME)
 
 # compile Java source files and generate executable JAR
-$(NAME): $(SRCS) Makefile
+$(NAME): $(SRCS) $(JDBC_JAR) Makefile
 	mkdir -p $(BUILD_DIR)
-	$(JAVAC) $(JFLAGS) -d $(BUILD_DIR) $(SRCS)
+	$(JAVAC) $(JFLAGS) -cp "$(JDBC_JAR)" -d $(BUILD_DIR) $(SRCS)
 	$(JAR) --create --file $(NAME) --main-class $(MAIN) -C $(BUILD_DIR) .
 
-# compile and execute application
+# compile and execute application with PostgreSQL JDBC driver
 run: all
-	$(JAVA) -jar $(NAME)
+	$(JAVA) -cp "$(NAME):$(JDBC_JAR)" $(MAIN)
 
 # remove compiled Java classes
 clean:

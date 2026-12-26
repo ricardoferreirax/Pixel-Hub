@@ -35,6 +35,8 @@ services:
       - database_net
     expose:
       - "${BACKEND_PORT}"
+    secrets:
+      - db_pass
 
   # portainer provides a web interface for docker management
   portainer:
