@@ -40,7 +40,9 @@ SRCS = $(SRC_DIR)Main.java \
 	   $(SRC_DIR)database/DatabaseConfig.java \
 	   $(SRC_DIR)database/ConnectionPool.java \
 	   $(SRC_DIR)database/Database.java \
-	   $(SRC_DIR)database/Migration.java
+	   $(SRC_DIR)database/Migration.java \
+	   $(SRC_DIR)database/UserRepository.java \
+	   $(SRC_DIR)models/User.java
 
 # define sql migration files included in application jar
 RESOURCES = $(RESOURCE_DIR)/migrations/bootstrap.sql \
