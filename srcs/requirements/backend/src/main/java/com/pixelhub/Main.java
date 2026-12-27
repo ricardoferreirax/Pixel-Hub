@@ -34,6 +34,10 @@ public class Main
 				Runtime.getRuntime().addShutdownHook(shutdown);
 				server.monitorEvents();
 			}
+			finally
+			{
+				Database.close();
+			}
 		}
 	}
 }

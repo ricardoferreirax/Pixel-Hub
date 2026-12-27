@@ -36,7 +36,8 @@ SRCS = $(SRC_DIR)Main.java \
 	   $(SRC_DIR)multithreading/TaskResult.java \
 	   $(SRC_DIR)multithreading/TaskManager.java \
 	   $(SRC_DIR)database/DatabaseConfig.java \
-	   $(SRC_DIR)database/Database.java
+	   $(SRC_DIR)database/Database.java \
+	   $(SRC_DIR)database/ConnectionPool.java
 
 # default rule used to compile and package application
 all: $(NAME)
