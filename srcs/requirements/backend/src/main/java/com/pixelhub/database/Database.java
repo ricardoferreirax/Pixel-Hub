@@ -6,21 +6,21 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
-// initialize database connection pool and execute database health check
+// initialize database connection pool and manage database connectivity
 public final class Database
 {
 	private static final int		QUERY_TIMEOUT = 3; // max time in seconds allowed for health query
-	private static ConnectionPool	pool; // shared pool initialized before worker threads start
+	private static ConnectionPool	pool; // shared pool responsible for managing database connections
 
 	private Database()
 	{
 	}
 
 	// load database configuration and initialize connection pool
-	// physical connections are established only when requested by workers
+	// physical connections are established only when requested
 	public static boolean initialize()
 	{
-		DatabaseConfig config;
+		DatabaseConfig	config;
 
 		try
 		{
@@ -36,7 +36,23 @@ public final class Database
 		return (true);
 	}
 
-	// acquire database connection and execute test query
+	// acquire database connection from shared pool
+	// caller must release connection after completing its database operation
+	static Connection acquireConnection() throws SQLException
+	{
+		if (pool == null)
+			throw new SQLException("Connection pool not initialized.");
+		return (pool.acquire());
+	}
+
+	// return connection to pool or discard it when database operation failed
+	static void releaseConnection(Connection connection, boolean reusable)
+	{
+		if (connection != null)
+			pool.release(connection, reusable);
+	}
+
+	// execute a simple sql query to verify communication with PostgreSQL
 	// return connection to pool after success or discard it after failure
 	public static boolean checkConnection()
 	{
@@ -51,9 +67,7 @@ public final class Database
 		query = "SELECT 1";
 		try
 		{
-			if (pool == null)
-				throw new SQLException("Connection pool not initialized.");
-			connection = pool.acquire();
+			connection = acquireConnection();
 			statement = connection.prepareStatement(query);
 			statement.setQueryTimeout(QUERY_TIMEOUT);
 			result = statement.executeQuery();
@@ -72,12 +86,11 @@ public final class Database
 		}
 		finally
 		{
-			if (connection != null)
-				pool.release(connection, valid);
+			releaseConnection(connection, valid);
 		}
 	}
 
-	// close pool after worker threads have finished or server shutdown is requested
+	// close connection pool after worker threads have finished
 	public static void close()
 	{
 		if (pool != null)

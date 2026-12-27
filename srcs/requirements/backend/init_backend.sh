@@ -20,5 +20,5 @@ if [ ! -r "$JDBC_JAR" ]; then
 	exit 1
 fi
 
-# replace bash with JVM and run backend with JDBC driver in foreground
-exec java -cp "$BACKEND_JAR:$JDBC_JAR" "$MAIN_CLASS"
+# replace bash with JVM and forward arguments to application
+exec java -cp "$BACKEND_JAR:$JDBC_JAR" "$MAIN_CLASS" "$@"
