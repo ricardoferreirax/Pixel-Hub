@@ -1,5 +1,6 @@
 package com.pixelhub.http;
 
+import com.pixelhub.database.Database;
 import com.pixelhub.utils.Logger;
 import java.util.HashMap;
 
@@ -16,6 +17,7 @@ public final class HttpRouter
 		routes = new HashMap<>();
 		routes.put("/api/health", new String[]{"GET", "HEAD"});
 		routes.put("/api/async", new String[]{"GET", "HEAD"});
+		routes.put("/api/db/health", new String[]{"GET", "HEAD"});
 		HEALTH_RESPONSE = HttpResponse.jsonResponse(200, "{\"status\":\"ok\",\"service\":\"pixel-hub\",\"version\":\"0.1.0\"}");
 	}
 
@@ -24,10 +26,12 @@ public final class HttpRouter
 	}
 
 	// determine whether requested endpoint requires asynchronous processing
-	// only valid requests for expensive endpoints are forwarded to worker threads
+	// forward expensive operations and blocking database queries to worker threads
 	public static boolean isAsync(HttpRequest request)
 	{
-		return ("/api/async".equals(request.path) && ("GET".equals(request.method) || "HEAD".equals(request.method)));
+		if (!"GET".equals(request.method) && !"HEAD".equals(request.method))
+			return (false);
+		return ("/api/async".equals(request.path) || "/api/db/health".equals(request.path));
 	}
 
 	// search for requested path and verify if method is allowed
@@ -52,6 +56,8 @@ public final class HttpRouter
 				return (health());
 			case "/api/async":
 				return (async());
+			case "/api/db/health":
+				return (databaseHealth());
 			default:
 				return (HttpResponse.errorResponse(500));
 		}
@@ -100,6 +106,20 @@ public final class HttpRouter
 			return (HttpResponse.errorResponse(503));
 		}
 		body = "{\"status\":\"ok\",\"message\":\"Asynchronous task completed\"}";
+		return (HttpResponse.jsonResponse(200, body));
+	}
+
+	// verify database availability by executing a sql query inside worker thread
+	// return service unavailable when PostgreSQL cannot process the request
+	private static byte[] databaseHealth()
+	{
+		String body;
+
+		if (Logger.DEBUG)
+			System.out.println("[DATABASE] >> Connection requested by " + Thread.currentThread().getName());
+		if (!Database.checkConnection())
+			return (HttpResponse.errorResponse(503));
+		body = "{\"status\":\"ok\",\"database\":\"connected\"}";
 		return (HttpResponse.jsonResponse(200, body));
 	}
 }
